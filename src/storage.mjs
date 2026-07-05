@@ -115,6 +115,15 @@ export async function deleteRecord(database, storeName, id) {
   await Promise.all([deleted, completed]);
 }
 
+export async function putSetting(database, key, value) {
+  const item = { key, value };
+  const transaction = database.transaction('settings', 'readwrite');
+  const completed = transactionComplete(transaction);
+  const written = requestResult(transaction.objectStore('settings').put(item));
+  await Promise.all([written, completed]);
+  return item;
+}
+
 export async function replaceAll(database, recordsByStore) {
   if (
     !recordsByStore

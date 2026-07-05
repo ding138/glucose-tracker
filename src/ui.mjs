@@ -122,14 +122,105 @@ export function mergeRanges(ranges = {}) {
     if (!allowedSlots.has(slot) || !range || typeof range !== 'object' || Array.isArray(range)) {
       continue;
     }
-    const rawMax = range.max;
-    if (typeof rawMax !== 'number' && typeof rawMax !== 'string') continue;
-    if (typeof rawMax === 'string' && rawMax.trim() === '') continue;
-    const max = Number(rawMax);
-    if (!Number.isFinite(max)) continue;
-    merged[slot] = { ...(merged[slot] ?? {}), max };
+    const next = {};
+    for (const boundary of ['min', 'max']) {
+      const raw = range[boundary];
+      if (typeof raw !== 'number' && typeof raw !== 'string') continue;
+      if (typeof raw === 'string' && raw.trim() === '') continue;
+      const value = Number(raw);
+      if (Number.isFinite(value)) next[boundary] = value;
+    }
+    merged[slot] = next;
   }
   return merged;
+}
+
+const RANGE_NUMBER = /^-?(?:\d+(?:\.\d+)?|\.\d+)$/;
+
+export function normalizeRangeSettings(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new TypeError('范围设置必须是对象');
+  }
+  const allowedSlots = new Set(SLOTS.map(([slot]) => slot));
+  const result = {};
+  for (const [slot, range] of Object.entries(input)) {
+    if (!allowedSlots.has(slot) || !range || typeof range !== 'object' || Array.isArray(range)) {
+      throw new Error('范围时段不正确');
+    }
+    const normalized = {};
+    for (const boundary of ['min', 'max']) {
+      const raw = range[boundary];
+      if (raw === undefined || (typeof raw === 'string' && raw.trim() === '')) continue;
+      if ((typeof raw !== 'number' && typeof raw !== 'string')
+        || (typeof raw === 'string' && !RANGE_NUMBER.test(raw.trim()))) {
+        throw new Error('范围数值不正确');
+      }
+      const value = Number(raw);
+      if (!Number.isFinite(value)) throw new Error('范围数值必须是有限数字');
+      normalized[boundary] = value;
+    }
+    if (Number.isFinite(normalized.min) && Number.isFinite(normalized.max)
+      && normalized.min > normalized.max) {
+      throw new Error(`${slot} 的最小值不能大于最大值`);
+    }
+    result[slot] = normalized;
+  }
+  return result;
+}
+
+function isRealDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === value;
+}
+
+export function renderTrend(readings, { slot, days, endDate }) {
+  if (!SLOTS.some(([id]) => id === slot)) throw new Error('趋势时段不正确');
+  if (![7, 30].includes(days)) throw new Error('趋势天数仅支持 7 或 30 天');
+  if (!isRealDate(endDate)) throw new Error('趋势结束日期不正确');
+
+  const end = new Date(`${endDate}T00:00:00.000Z`);
+  const start = new Date(end);
+  start.setUTCDate(start.getUTCDate() - days + 1);
+  const startDate = start.toISOString().slice(0, 10);
+  const points = readings
+    .filter((reading) => reading?.slot === slot
+      && isRealDate(reading.date)
+      && reading.date >= startDate
+      && reading.date <= endDate
+      && Number.isFinite(Number(reading.value)))
+    .map((reading) => ({ date: reading.date, value: Number(reading.value) }))
+    .sort((left, right) => left.date.localeCompare(right.date));
+  const title = `${slotLabel(slot)}近 ${days} 天趋势`;
+
+  if (points.length === 0) {
+    return `<div class="trend-empty" role="status"><strong>${escapeHtml(title)}</strong><p>暂无该时段的趋势数据</p></div>`;
+  }
+
+  const values = points.map(({ value }) => value);
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  const spread = high - low;
+  const xAt = (index) => (points.length === 1 ? 200 : 28 + (index * 344) / (points.length - 1));
+  const yAt = (value) => (spread === 0 ? 104 : 188 - ((value - low) / spread) * 152);
+  const coordinates = points.map(({ value }, index) => `${xAt(index).toFixed(1)},${yAt(value).toFixed(1)}`);
+  const line = points.length > 1
+    ? `<polyline class="trend-line" points="${coordinates.join(' ')}" fill="none" />`
+    : '';
+  const circles = points.map(({ date, value }, index) => `<circle class="trend-point" cx="${xAt(index).toFixed(1)}" cy="${yAt(value).toFixed(1)}" r="5"><title>${escapeHtml(`${date}：${value} mmol/L`)}</title></circle>`).join('');
+  const summary = points.map(({ date, value }) => `<li>${escapeHtml(`${date}：${value} mmol/L`)}</li>`).join('');
+
+  return `<figure class="trend-chart">
+    <svg viewBox="0 0 400 220" role="img" aria-labelledby="trend-title trend-description" preserveAspectRatio="xMidYMid meet">
+      <title id="trend-title">${escapeHtml(title)}</title>
+      <desc id="trend-description">${escapeHtml(points.map(({ date, value }) => `${date}：${value} mmol/L`).join('；'))}</desc>
+      <line class="trend-axis" x1="28" y1="188" x2="372" y2="188" />
+      ${line}${circles}
+      <text x="28" y="210">${escapeHtml(points[0].date)}</text>
+      <text x="372" y="210" text-anchor="end">${escapeHtml(points.at(-1).date)}</text>
+    </svg>
+    <figcaption><strong>${escapeHtml(title)}</strong><ul class="sr-only">${summary}</ul></figcaption>
+  </figure>`;
 }
 
 export function renderGrid(dates, readings, ranges = {}) {

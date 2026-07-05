@@ -1,5 +1,11 @@
 import { MAX_FILE_BYTES, compressPhoto } from './photo.mjs';
-import { AFTER_TO_MEAL } from './constants.mjs';
+import {
+  blobToDataUrl,
+  createBackup,
+  createGlucoseCsv,
+  restoreBackup,
+} from './backup.mjs';
+import { AFTER_TO_MEAL, SLOTS } from './constants.mjs';
 import { buildMealInsight } from './insights.mjs';
 import {
   createMealMutationGate,
@@ -7,18 +13,27 @@ import {
   shouldReleasePageResources,
 } from './meal-state.mjs';
 import { normalizeGlucose, normalizeMeal } from './records.mjs';
-import { deleteRecord, listStore, openDatabase, putRecord } from './storage.mjs';
+import {
+  deleteRecord,
+  listStore,
+  openDatabase,
+  putRecord,
+  putSetting,
+  replaceAll,
+} from './storage.mjs';
 import {
   createSessionGate,
   mealForTime,
   mealLabel,
   mergeRanges,
   mutationFeedback,
+  normalizeRangeSettings,
   recentDates,
   renderFilledCellDetail,
   renderGrid,
   renderInsight,
   renderTodayMeals,
+  renderTrend,
   slotLabel,
 } from './ui.mjs';
 
@@ -41,7 +56,19 @@ const mealPhotoStatus = document.querySelector('#meal-photo-status');
 const mealError = document.querySelector('#meal-error');
 const mealDeleteButton = mealForm.querySelector('[data-action="delete-meal"]');
 const announcer = document.querySelector('#announcer');
+const viewButtons = document.querySelectorAll('[data-view-target]');
+const views = document.querySelectorAll('[data-view]');
+const trendSlot = document.querySelector('#trend-slot');
+const trendChart = document.querySelector('#trend-chart');
+const trendDayButtons = document.querySelectorAll('[data-days]');
+const rangesForm = document.querySelector('#ranges-form');
+const rangesError = document.querySelector('#ranges-error');
+const exportJsonButton = document.querySelector('#export-json');
+const exportCsvButton = document.querySelector('#export-csv');
+const importInput = document.querySelector('#import-json');
+const dataStatus = document.querySelector('#data-status');
 const sessionGate = createSessionGate();
+const dataOperationGate = createSessionGate();
 const mealMutationGate = createMealMutationGate();
 const mealPhotoUrls = new Map();
 
@@ -52,6 +79,8 @@ let settings = [];
 let selectedReading = null;
 let mealPreviewUrl = '';
 let mealSession = 0;
+let trendDays = 7;
+let dataOperationActive = false;
 
 function announce(message) {
   announcer.textContent = '';
@@ -68,6 +97,88 @@ function localDateTime(date) {
 function configuredRanges() {
   const record = settings.find((item) => item.key === 'ranges');
   return record?.value ?? record?.ranges ?? {};
+}
+
+function paintTrend() {
+  trendChart.innerHTML = renderTrend(readings, {
+    slot: trendSlot.value,
+    days: trendDays,
+    endDate: recentDates(1)[0],
+  });
+}
+
+function fillRangeForm() {
+  const stored = settings.find((item) => item.key === 'ranges');
+  const ranges = stored ? mergeRanges(configuredRanges()) : mergeRanges();
+  for (const [slot] of SLOTS) {
+    rangesForm.elements[`${slot}-min`].value = ranges[slot]?.min ?? '';
+    rangesForm.elements[`${slot}-max`].value = ranges[slot]?.max ?? '';
+  }
+}
+
+function setDataControlsDisabled(disabled) {
+  for (const control of [exportJsonButton, exportCsvButton, importInput]) {
+    control.disabled = disabled;
+  }
+  document.querySelector('.import-button')?.setAttribute('aria-disabled', String(disabled));
+}
+
+function beginDataOperation() {
+  if (dataOperationActive) {
+    announce('正在处理另一项数据操作，请稍后再试');
+    return null;
+  }
+  dataOperationActive = true;
+  const token = dataOperationGate.begin();
+  setDataControlsDisabled(true);
+  dataStatus.classList.remove('is-critical');
+  dataStatus.textContent = '正在处理…';
+  return token;
+}
+
+function finishDataOperation(token) {
+  if (!dataOperationGate.isCurrent(token)) return;
+  dataOperationActive = false;
+  setDataControlsDisabled(false);
+}
+
+function updateDataStatus(token, message, critical = false) {
+  if (!dataOperationGate.isCurrent(token)) return;
+  dataStatus.textContent = message;
+  dataStatus.classList.toggle('is-critical', critical);
+  announce(message);
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.hidden = true;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+async function exportJson(token) {
+  const backupMeals = await Promise.all(meals.map(async (meal) => ({
+    ...meal,
+    photo: meal.photo instanceof Blob ? await blobToDataUrl(meal.photo) : null,
+  })));
+  if (!dataOperationGate.isCurrent(token)) return;
+  const backup = createBackup({ glucose: readings, meals: backupMeals, settings });
+  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json;charset=utf-8' });
+  const date = recentDates(1)[0];
+  downloadBlob(blob, `血糖记录-${date}.json`);
+  updateDataStatus(token, '完整备份已导出');
+}
+
+function exportCsv(token) {
+  const blob = new Blob([createGlucoseCsv(readings)], { type: 'text/csv;charset=utf-8' });
+  const date = recentDates(1)[0];
+  downloadBlob(blob, `血糖记录-${date}.csv`);
+  updateDataStatus(token, 'CSV 已导出');
 }
 
 function paintGrid() {
@@ -158,6 +269,8 @@ async function loadRecords() {
   ]);
   paintGrid();
   paintMeals();
+  paintTrend();
+  fillRangeForm();
   refreshOpenDetail();
 }
 
@@ -474,6 +587,118 @@ detailSheet.addEventListener('click', async (event) => {
     } catch {
       announce(mutationFeedback('delete', 'refresh-error'));
     }
+  }
+});
+
+for (const button of viewButtons) {
+  button.addEventListener('click', () => {
+    const target = button.dataset.viewTarget;
+    for (const view of views) view.hidden = view.dataset.view !== target;
+    for (const navigationButton of viewButtons) {
+      const selected = navigationButton === button;
+      navigationButton.classList.toggle('is-active', selected);
+      if (selected) navigationButton.setAttribute('aria-current', 'page');
+      else navigationButton.removeAttribute('aria-current');
+    }
+    if (target === 'trend') paintTrend();
+    if (target === 'stats') fillRangeForm();
+  });
+}
+
+trendSlot.addEventListener('change', paintTrend);
+for (const button of trendDayButtons) {
+  button.addEventListener('click', () => {
+    trendDays = Number(button.dataset.days);
+    for (const dayButton of trendDayButtons) {
+      dayButton.setAttribute('aria-pressed', String(dayButton === button));
+    }
+    paintTrend();
+  });
+}
+
+rangesForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  rangesError.textContent = '';
+  const submitButton = rangesForm.querySelector('[type="submit"]');
+  submitButton.disabled = true;
+  try {
+    const input = {};
+    for (const [slot] of SLOTS) {
+      input[slot] = {
+        min: rangesForm.elements[`${slot}-min`].value,
+        max: rangesForm.elements[`${slot}-max`].value,
+      };
+    }
+    const ranges = normalizeRangeSettings(input);
+    await putSetting(database, 'ranges', ranges);
+    const record = { key: 'ranges', value: ranges };
+    settings = [...settings.filter((item) => item.key !== 'ranges'), record];
+    paintGrid();
+    fillRangeForm();
+    announce('个人范围已保存');
+  } catch (error) {
+    rangesError.textContent = error?.message || '范围保存失败，请稍后重试';
+  } finally {
+    submitButton.disabled = false;
+  }
+});
+
+exportJsonButton.addEventListener('click', async () => {
+  const token = beginDataOperation();
+  if (token === null) return;
+  try {
+    await exportJson(token);
+  } catch (error) {
+    updateDataStatus(token, `备份导出失败：${error?.message || '请稍后重试'}`);
+  } finally {
+    finishDataOperation(token);
+  }
+});
+
+exportCsvButton.addEventListener('click', () => {
+  const token = beginDataOperation();
+  if (token === null) return;
+  try {
+    exportCsv(token);
+  } catch (error) {
+    updateDataStatus(token, `CSV 导出失败：${error?.message || '请稍后重试'}`);
+  } finally {
+    finishDataOperation(token);
+  }
+});
+
+importInput.addEventListener('change', async () => {
+  const file = importInput.files?.[0];
+  importInput.value = '';
+  if (!file) return;
+  if (!confirm('恢复将覆盖当前全部本地数据，确定继续吗？')) return;
+  const token = beginDataOperation();
+  if (token === null) return;
+
+  try {
+    const text = await file.text();
+    if (!dataOperationGate.isCurrent(token)) return;
+    const result = await restoreBackup(database, text, { listStore, replaceAll });
+    if (!dataOperationGate.isCurrent(token)) return;
+    if (result.status === 'rollback-failed') {
+      updateDataStatus(token, '严重错误：恢复失败且原数据回滚失败，请勿继续操作并保留当前页面', true);
+      return;
+    }
+    if (result.status === 'rolled-back') {
+      updateDataStatus(token, '恢复失败，原数据已保留');
+      return;
+    }
+    try {
+      await loadRecords();
+    } catch {
+      updateDataStatus(token, '备份已恢复，但页面刷新失败，请重新打开页面');
+      return;
+    }
+    updateDataStatus(token, '备份恢复成功');
+  } catch (error) {
+    updateDataStatus(token, `恢复失败，原数据已保留：${error?.message || '文件无效'}`);
+  } finally {
+    finishDataOperation(token);
   }
 });
 
