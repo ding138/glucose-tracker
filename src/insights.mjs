@@ -1,6 +1,11 @@
 import { AFTER_TO_MEAL, BEFORE_FOR_AFTER } from './constants.mjs';
 
-const round = (value) => Math.round((value + Number.EPSILON) * 100) / 100;
+function round(value) {
+  const sign = value < 0 ? -1 : 1;
+  const scaled = Math.abs(value) * 100;
+  const tolerance = Number.EPSILON * Math.max(1, scaled) * 10;
+  return sign * Math.round(scaled + tolerance) / 100;
+}
 const average = (values) => (
   values.length === 0
     ? null
