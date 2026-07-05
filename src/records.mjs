@@ -22,7 +22,9 @@ export function normalizeGlucose(input) {
   const value = glucoseValue(input.value);
 
   if (!isValidDate(input.date)) throw new Error('日期格式不正确');
-  if (SLOT_IDS[input.slot] !== true) throw new Error('血糖时段不正确');
+  if (typeof input.slot !== 'string' || SLOT_IDS[input.slot] !== true) {
+    throw new Error('血糖时段不正确');
+  }
   if (!Number.isFinite(value) || value <= 0 || value > 50) {
     throw new Error('请输入有效血糖值');
   }
@@ -41,7 +43,9 @@ export function normalizeGlucose(input) {
 
 export function normalizeMeal(input) {
   if (!isValidDate(input.date)) throw new Error('日期格式不正确');
-  if (MEAL_IDS[input.meal] !== true) throw new Error('餐次不正确');
+  if (typeof input.meal !== 'string' || MEAL_IDS[input.meal] !== true) {
+    throw new Error('餐次不正确');
+  }
   if (typeof input.foods !== 'string') throw new Error('请填写吃了什么');
 
   const foods = input.foods.trim();
