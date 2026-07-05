@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="血滴与餐盘">
+  <rect width="512" height="512" rx="112" fill="#eaf8f3"/>
+  <circle cx="256" cy="292" r="134" fill="#ffffff" stroke="#287f69" stroke-width="24"/>
+  <path d="M256 100c-40 58-72 94-72 137 0 42 32 73 72 73s72-31 72-73c0-43-32-79-72-137z" fill="#ef6a70"/>
+  <path d="M166 351h180" fill="none" stroke="#287f69" stroke-linecap="round" stroke-width="24"/>
+</svg>

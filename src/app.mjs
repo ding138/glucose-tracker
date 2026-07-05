@@ -74,6 +74,7 @@ const exportCsvButton = document.querySelector('#export-csv');
 const importInput = document.querySelector('#import-json');
 const dataStatus = document.querySelector('#data-status');
 const persistenceStatus = document.querySelector('#persistence-status');
+const pwaStatus = document.querySelector('#pwa-status');
 const sessionGate = createSessionGate();
 const dataOperationGate = createSessionGate();
 const mealMutationGate = createMealMutationGate();
@@ -785,6 +786,30 @@ async function start() {
     announce(`加载失败：${error?.message || '请稍后重试'}`);
   }
 }
+
+function showPwaStatus(message) {
+  pwaStatus.textContent = message;
+  pwaStatus.hidden = false;
+  announce(message);
+}
+
+window.addEventListener('load', async () => {
+  if (!('serviceWorker' in navigator)) return;
+  try {
+    const registration = await navigator.serviceWorker.register('./sw.js');
+    registration.addEventListener('updatefound', () => {
+      const worker = registration.installing;
+      if (!worker) return;
+      worker.addEventListener('statechange', () => {
+        if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+          showPwaStatus('离线资源已有新版本，请在方便时关闭并重新打开应用。');
+        }
+      });
+    });
+  } catch {
+    showPwaStatus('离线功能暂未启用，可稍后重试');
+  }
+});
 
 window.addEventListener('pagehide', (event) => {
   if (!shouldReleasePageResources(event)) return;

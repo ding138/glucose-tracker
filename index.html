@@ -4,7 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#eaf8f3">
-  <title>血糖概况</title>
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="血糖记录">
+  <title>血糖饮食记录</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icons/icon.svg">
   <link rel="stylesheet" href="./styles/app.css">
 </head>
 <body>
@@ -15,6 +20,7 @@
       <p>左右滑动查看各时段，轻点格子即可记录。</p>
     </header>
     <p id="persistence-status" class="persistence-banner" role="status" hidden></p>
+    <p id="pwa-status" class="persistence-banner" role="status" hidden></p>
 
     <section id="records-view" data-view="records">
       <section class="grid-panel" aria-labelledby="grid-heading">
@@ -82,6 +88,12 @@
           <input class="sr-only" id="import-json" type="file" accept=".json,application/json">
         </div>
         <p id="data-status" class="data-status" role="status"></p>
+      </section>
+
+      <section class="content-panel data-panel" aria-labelledby="install-heading">
+        <div class="section-heading"><div><p class="eyebrow">首次使用</p><h2 id="install-heading">安装到 iPhone</h2></div></div>
+        <p>请使用 Safari 打开页面，点“分享”→“添加到主屏幕”。</p>
+        <p>数据仅保存在这台设备。换手机前请先导出完整备份，再在新手机导入；清除 Safari 网站数据会删除记录。</p>
       </section>
     </section>
   </main>
