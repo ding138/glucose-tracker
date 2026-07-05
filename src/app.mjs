@@ -1,4 +1,9 @@
 import { MAX_FILE_BYTES, compressPhoto } from './photo.mjs';
+import {
+  createMealMutationGate,
+  resolveMealEdit,
+  shouldReleasePageResources,
+} from './meal-state.mjs';
 import { normalizeGlucose, normalizeMeal } from './records.mjs';
 import { deleteRecord, listStore, openDatabase, putRecord } from './storage.mjs';
 import {
@@ -33,7 +38,7 @@ const mealError = document.querySelector('#meal-error');
 const mealDeleteButton = mealForm.querySelector('[data-action="delete-meal"]');
 const announcer = document.querySelector('#announcer');
 const sessionGate = createSessionGate();
-const mealSessionGate = createSessionGate();
+const mealMutationGate = createMealMutationGate();
 const mealCardPhotoUrls = new Set();
 
 let database;
@@ -42,6 +47,7 @@ let meals = [];
 let settings = [];
 let selectedReading = null;
 let mealPreviewUrl = '';
+let mealSession = 0;
 
 function announce(message) {
   announcer.textContent = '';
@@ -85,6 +91,12 @@ function showMealPreview(photo, meal) {
   mealPhotoImage.src = mealPreviewUrl;
   mealPhotoImage.alt = `${mealLabel(meal)}用餐照片`;
   mealPhotoPreview.hidden = false;
+}
+
+function setMealFormDisabled(disabled) {
+  for (const control of mealForm.querySelectorAll('button, input, select, textarea')) {
+    control.disabled = disabled;
+  }
 }
 
 function paintMeals() {
@@ -135,12 +147,12 @@ glucoseDialog.addEventListener('close', () => {
 });
 
 function openMealEditor(meal = null, defaults = {}) {
-  mealSessionGate.begin();
+  mealSession = mealMutationGate.beginSession();
   mealForm.reset();
   clearMealPreview();
   mealError.textContent = '';
   mealPhotoStatus.textContent = '';
-  mealForm.querySelector('[type="submit"]').disabled = false;
+  setMealFormDisabled(false);
   const date = meal?.date ?? defaults.date ?? recentDates(1)[0];
   const mealKind = meal?.meal ?? defaults.meal ?? mealForTime();
   mealTitle.textContent = meal ? '编辑用餐' : '记录用餐';
@@ -156,10 +168,14 @@ function openMealEditor(meal = null, defaults = {}) {
 }
 
 mealDialog.addEventListener('close', () => {
-  mealSessionGate.begin();
+  mealMutationGate.invalidate();
   clearMealPreview();
   mealError.textContent = '';
   mealPhotoStatus.textContent = '';
+});
+
+mealDialog.addEventListener('cancel', (event) => {
+  if (mealMutationGate.isMutating()) event.preventDefault();
 });
 
 openMealDialogButton.addEventListener('click', () => openMealEditor());
@@ -246,20 +262,27 @@ glucoseForm.addEventListener('submit', async (event) => {
 
 mealForm.addEventListener('submit', async (event) => {
   event.preventDefault();
-  const session = mealSessionGate.capture();
   mealError.textContent = '';
   mealPhotoStatus.textContent = '';
-  const submitButton = mealForm.querySelector('[type="submit"]');
-  submitButton.disabled = true;
+  const formData = new FormData(mealForm);
+  const input = Object.fromEntries(formData);
+  const resolution = resolveMealEdit(meals, input);
+  if (resolution.conflict) {
+    mealError.textContent = `该日期的${mealLabel(input.meal)}已有记录，请先编辑或删除原记录`;
+    return;
+  }
+
+  const mutation = mealMutationGate.startMutation(mealSession);
+  if (!mutation) {
+    mealError.textContent = '正在处理另一项用餐操作，请稍后重试';
+    return;
+  }
+  setMealFormDisabled(true);
   let photoWarning = '';
   let storedMeal;
 
   try {
-    const formData = new FormData(mealForm);
-    const input = Object.fromEntries(formData);
-    const existing = meals.find(
-      (item) => item.date === input.date && item.meal === input.meal,
-    ) ?? meals.find((item) => item.id === input.id);
+    const existing = resolution.source ?? resolution.target;
     input.photo = existing?.photo ?? null;
     if (existing) {
       input.id = existing.id;
@@ -277,7 +300,9 @@ mealForm.addEventListener('submit', async (event) => {
       }
     }
 
+    if (!mealMutationGate.isCurrent(mutation)) return;
     const normalized = normalizeMeal(input);
+    if (!mealMutationGate.isCurrent(mutation)) return;
     storedMeal = await putRecord(
       database,
       'meals',
@@ -285,60 +310,81 @@ mealForm.addEventListener('submit', async (event) => {
       'dateMeal',
       [normalized.date, normalized.meal],
     );
+    if (!mealMutationGate.isCurrent(mutation)) return;
     announce(photoWarning || mutationFeedback('save', 'success'));
-  } catch (error) {
-    if (mealSessionGate.isCurrent(session)) {
-      mealError.textContent = mutationFeedback('save', 'mutation-error', error?.message);
-      submitButton.disabled = false;
+
+    try {
+      await loadRecords();
+    } catch {
+      if (mealMutationGate.isCurrent(mutation)) {
+        announce(mutationFeedback('save', 'refresh-error'));
+      }
     }
-    return;
-  }
 
-  try {
-    await loadRecords();
-  } catch {
-    announce(mutationFeedback('save', 'refresh-error'));
+    if (!mealMutationGate.isCurrent(mutation)) return;
+    if (photoWarning) {
+      mealForm.elements.id.value = storedMeal.id;
+      mealForm.elements.photo.value = '';
+      mealDeleteButton.hidden = false;
+      mealTitle.textContent = '编辑用餐';
+      showMealPreview(storedMeal.photo, storedMeal.meal);
+      mealPhotoStatus.textContent = `${photoWarning}，文字记录已保存，原照片保持不变。`;
+      return;
+    }
+    mealDialog.close();
+  } catch (error) {
+    if (mealMutationGate.isCurrent(mutation)) {
+      mealError.textContent = mutationFeedback('save', 'mutation-error', error?.message);
+    }
+  } finally {
+    const isCurrent = mealMutationGate.isCurrent(mutation);
+    mealMutationGate.endMutation(mutation);
+    if (isCurrent && mealDialog.open) setMealFormDisabled(false);
   }
-
-  if (!mealSessionGate.isCurrent(session)) return;
-  if (photoWarning) {
-    mealForm.elements.id.value = storedMeal.id;
-    mealForm.elements.photo.value = '';
-    mealDeleteButton.hidden = false;
-    mealTitle.textContent = '编辑用餐';
-    showMealPreview(storedMeal.photo, storedMeal.meal);
-    mealPhotoStatus.textContent = `${photoWarning}，文字记录已保存，原照片保持不变。`;
-    submitButton.disabled = false;
-    return;
-  }
-  mealDialog.close();
 });
 
 mealForm.addEventListener('click', async (event) => {
   const deleteButton = event.target.closest('[data-action="delete-meal"]');
   if (!deleteButton) return;
-  const meal = meals.find((item) => item.id === mealForm.elements.id.value);
-  if (!meal || !confirm('确定删除这条用餐记录吗？')) return;
-  const session = mealSessionGate.capture();
-  mealError.textContent = '';
-  deleteButton.disabled = true;
-
-  try {
-    await deleteRecord(database, 'meals', meal.id);
-    announce(mutationFeedback('delete', 'success'));
-  } catch (error) {
-    if (mealSessionGate.isCurrent(session)) {
-      mealError.textContent = mutationFeedback('delete', 'mutation-error', error?.message);
-      deleteButton.disabled = false;
-    }
+  const mealId = mealForm.elements.id.value;
+  const meal = meals.find((item) => item.id === mealId);
+  if (!meal) {
+    mealError.textContent = '记录不存在或已更新';
     return;
   }
+  if (!confirm('确定删除这条用餐记录吗？')) return;
+  mealSession = mealMutationGate.beginSession();
+  const mutation = mealMutationGate.startMutation(mealSession);
+  if (!mutation) {
+    mealError.textContent = '正在处理另一项用餐操作，请稍后重试';
+    return;
+  }
+  mealError.textContent = '';
+  setMealFormDisabled(true);
 
-  if (mealSessionGate.isCurrent(session)) mealDialog.close();
   try {
-    await loadRecords();
-  } catch {
-    announce(mutationFeedback('delete', 'refresh-error'));
+    if (!mealMutationGate.isCurrent(mutation)) return;
+    await deleteRecord(database, 'meals', meal.id);
+    if (!mealMutationGate.isCurrent(mutation)) return;
+    announce(mutationFeedback('delete', 'success'));
+
+    try {
+      await loadRecords();
+    } catch {
+      if (mealMutationGate.isCurrent(mutation)) {
+        announce(mutationFeedback('delete', 'refresh-error'));
+      }
+    }
+
+    if (mealMutationGate.isCurrent(mutation)) mealDialog.close();
+  } catch (error) {
+    if (mealMutationGate.isCurrent(mutation)) {
+      mealError.textContent = mutationFeedback('delete', 'mutation-error', error?.message);
+    }
+  } finally {
+    const isCurrent = mealMutationGate.isCurrent(mutation);
+    mealMutationGate.endMutation(mutation);
+    if (isCurrent && mealDialog.open) setMealFormDisabled(false);
   }
 });
 
@@ -399,7 +445,8 @@ async function start() {
   }
 }
 
-window.addEventListener('pagehide', () => {
+window.addEventListener('pagehide', (event) => {
+  if (!shouldReleasePageResources(event)) return;
   revokeMealCardPhotoUrls();
   clearMealPreview();
 });
