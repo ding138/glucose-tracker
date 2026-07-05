@@ -1,4 +1,6 @@
 import { MAX_FILE_BYTES, compressPhoto } from './photo.mjs';
+import { AFTER_TO_MEAL } from './constants.mjs';
+import { buildMealInsight } from './insights.mjs';
 import {
   createMealMutationGate,
   resolveMealEdit,
@@ -10,10 +12,12 @@ import {
   createSessionGate,
   mealForTime,
   mealLabel,
+  mergeRanges,
   mutationFeedback,
   recentDates,
   renderFilledCellDetail,
   renderGrid,
+  renderInsight,
   renderTodayMeals,
   slotLabel,
 } from './ui.mjs';
@@ -39,7 +43,7 @@ const mealDeleteButton = mealForm.querySelector('[data-action="delete-meal"]');
 const announcer = document.querySelector('#announcer');
 const sessionGate = createSessionGate();
 const mealMutationGate = createMealMutationGate();
-const mealCardPhotoUrls = new Set();
+const mealPhotoUrls = new Map();
 
 let database;
 let readings = [];
@@ -72,8 +76,8 @@ function paintGrid() {
 }
 
 function revokeMealCardPhotoUrls() {
-  for (const url of mealCardPhotoUrls) URL.revokeObjectURL(url);
-  mealCardPhotoUrls.clear();
+  for (const url of mealPhotoUrls.values()) URL.revokeObjectURL(url);
+  mealPhotoUrls.clear();
 }
 
 function clearMealPreview() {
@@ -102,15 +106,48 @@ function setMealFormDisabled(disabled) {
 function paintMeals() {
   revokeMealCardPhotoUrls();
   const today = recentDates(1)[0];
-  const photoUrls = new Map();
   for (const meal of meals) {
-    if (meal.date !== today || !(meal.photo instanceof Blob) || meal.photo.size <= 0) continue;
+    if (!(meal.photo instanceof Blob) || meal.photo.size <= 0) continue;
     const photoUrl = URL.createObjectURL(meal.photo);
-    mealCardPhotoUrls.add(photoUrl);
-    photoUrls.set(meal.id, photoUrl);
+    mealPhotoUrls.set(meal.id, photoUrl);
   }
-  todayMeals.innerHTML = renderTodayMeals(today, meals, photoUrls);
+  todayMeals.innerHTML = renderTodayMeals(today, meals, mealPhotoUrls);
   todayMeals.removeAttribute('aria-busy');
+}
+
+function paintDetail() {
+  if (!selectedReading) return;
+  const insight = buildMealInsight(
+    selectedReading.date,
+    selectedReading.slot,
+    readings,
+    meals,
+  );
+  if (!insight) {
+    detailContent.innerHTML = renderFilledCellDetail(selectedReading);
+    return;
+  }
+  const activeRanges = mergeRanges(configuredRanges());
+  const max = Number(activeRanges[selectedReading.slot]?.max);
+  const isHigh = Number.isFinite(max) && Number(selectedReading.value) > max;
+  const photoUrl = insight.meal ? mealPhotoUrls.get(insight.meal.id) ?? '' : '';
+  detailContent.innerHTML = renderInsight(insight, {
+    slotLabel: slotLabel(selectedReading.slot),
+    photoUrl,
+    isHigh,
+  });
+}
+
+function refreshOpenDetail() {
+  if (!detailSheet.open || !selectedReading) return;
+  const currentReading = readings.find((item) => item.id === selectedReading.id);
+  if (!currentReading) {
+    detailSheet.close();
+    selectedReading = null;
+    return;
+  }
+  selectedReading = currentReading;
+  paintDetail();
 }
 
 async function loadRecords() {
@@ -121,6 +158,7 @@ async function loadRecords() {
   ]);
   paintGrid();
   paintMeals();
+  refreshOpenDetail();
 }
 
 function openEditor(reading = null, cell = null) {
@@ -228,7 +266,7 @@ grid.addEventListener('click', (event) => {
   }
   selectedReading = reading;
   detailError.textContent = '';
-  detailContent.innerHTML = renderFilledCellDetail(reading);
+  paintDetail();
   detailSheet.showModal();
 });
 
@@ -395,6 +433,18 @@ detailSheet.addEventListener('click', async (event) => {
     const reading = selectedReading;
     detailSheet.close();
     openEditor(reading);
+    return;
+  }
+  if (action === 'edit-meal') {
+    const mealType = AFTER_TO_MEAL[selectedReading.slot];
+    if (!mealType) return;
+    const actionButton = event.target.closest('[data-action="edit-meal"]');
+    const meal = meals.find((item) => item.id === actionButton?.dataset.id)
+      ?? meals.find((item) => item.date === selectedReading.date && item.meal === mealType)
+      ?? null;
+    const defaults = { date: selectedReading.date, meal: mealType };
+    detailSheet.close();
+    openMealEditor(meal, defaults);
     return;
   }
   if (action === 'delete' && confirm('确定删除这条血糖记录吗？')) {

@@ -1,4 +1,9 @@
-import { DEFAULT_RANGES, MEALS, SLOTS } from './constants.mjs';
+import {
+  AFTER_TO_MEAL,
+  DEFAULT_RANGES,
+  MEALS,
+  SLOTS,
+} from './constants.mjs';
 
 export function escapeHtml(value) {
   return String(value ?? '')
@@ -34,6 +39,48 @@ export function mealForTime(date = new Date()) {
   if (hour < 11) return 'breakfast';
   if (hour < 16) return 'lunch';
   return 'dinner';
+}
+
+function localDateTimeValue(value) {
+  if (typeof value !== 'string') return null;
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (!match) return null;
+  const [, year, month, day, hour, minute, second = '0'] = match;
+  const parts = [year, month, day, hour, minute, second].map(Number);
+  const date = new Date(parts[0], parts[1] - 1, parts[2], parts[3], parts[4], parts[5]);
+  if (date.getFullYear() !== parts[0]
+    || date.getMonth() !== parts[1] - 1
+    || date.getDate() !== parts[2]
+    || date.getHours() !== parts[3]
+    || date.getMinutes() !== parts[4]
+    || date.getSeconds() !== parts[5]) return null;
+  return date;
+}
+
+export function minutesBetween(eatenAt, measuredAt) {
+  const start = localDateTimeValue(eatenAt);
+  const end = localDateTimeValue(measuredAt);
+  if (!start || !end) return null;
+  const minutes = Math.round((end.getTime() - start.getTime()) / 60_000);
+  return minutes >= 0 && minutes <= 24 * 60 ? minutes : null;
+}
+
+function timeLabel(value) {
+  const date = localDateTimeValue(value);
+  if (!date) return '未填写';
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+function durationLabel(minutes) {
+  if (minutes === null) return '';
+  const hours = Math.floor(minutes / 60);
+  const rest = String(minutes % 60).padStart(2, '0');
+  return `${hours ? `${hours}小时` : ''}${rest}分`;
+}
+
+function fixed(value, digits) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number.toFixed(digits) : '—';
 }
 
 export function createSessionGate() {
@@ -124,6 +171,78 @@ export function renderFilledCellDetail(reading) {
       <div class="detail-actions">
         <button type="button" data-action="edit">编辑</button>
         <button class="danger-button" type="button" data-action="delete">删除</button>
+      </div>
+    </div>`;
+}
+
+export function renderInsight(insight, options = {}) {
+  const { reading, meal, delta, historyAverage, associations = [] } = insight;
+  const activeSlotLabel = options.slotLabel ?? slotLabel(reading.slot);
+  const mealType = meal?.meal ?? AFTER_TO_MEAL[reading.slot];
+  const activeMealLabel = mealLabel(mealType);
+  const value = fixed(reading.value, 1);
+  const interval = meal ? durationLabel(minutesBetween(meal.eatenAt, reading.measuredAt)) : '';
+  const measuredTime = timeLabel(reading.measuredAt);
+  const rangeMax = Number(DEFAULT_RANGES[reading.slot]?.max);
+  const inferredHigh = Number.isFinite(Number(reading.value))
+    && Number.isFinite(rangeMax)
+    && Number(reading.value) > rangeMax;
+  const isHigh = options.isHigh ?? inferredHigh;
+  const statusLabel = isHigh ? '偏高' : '已记录';
+  const photo = meal && options.photoUrl
+    ? `<img class="insight-meal-photo" src="${escapeHtml(options.photoUrl)}" alt="${escapeHtml(`${activeMealLabel}用餐照片`)}">`
+    : '';
+  const mealBody = meal
+    ? `${photo}<div class="insight-meal-copy"><p class="insight-foods">${escapeHtml(meal.foods)}</p>${interval ? `<p class="insight-interval">距用餐 ${escapeHtml(interval)}</p>` : ''}</div>`
+    : '<p class="insight-empty">尚未记录这餐吃了什么</p>';
+  const mealAction = meal ? `编辑${activeMealLabel}` : `记录${activeMealLabel}`;
+  const deltaValue = Number(delta);
+  const beforeValue = Number(reading.value) - deltaValue;
+  const comparison = delta !== null && Number.isFinite(deltaValue) && Number.isFinite(beforeValue)
+    ? `<div class="insight-change-values"><span>${escapeHtml(fixed(beforeValue, 1))}</span><span aria-hidden="true">→</span><span>${escapeHtml(value)}</span><strong>变化 ${escapeHtml(`${deltaValue >= 0 ? '+' : ''}${fixed(deltaValue, 1)}`)}</strong></div>`
+    : '<p class="insight-empty">未记录餐前值</p>';
+  const history = historyAverage === null || !Number.isFinite(Number(historyAverage))
+    ? '近期同一时段样本不足'
+    : `近期同一时段平均 ${fixed(historyAverage, 2)}`;
+  const associationCards = associations.length
+    ? associations.map((association) => `<li class="insight-comparison-card">
+        <div><strong>${escapeHtml(association.food)}</strong><span>${escapeHtml(association.count)} 次</span></div>
+        <p>有这项 ${escapeHtml(fixed(association.withAverage, 2))} mmol/L</p>
+        <p>没有这项 ${association.withoutAverage === null ? '暂无对照' : `${escapeHtml(fixed(association.withoutAverage, 2))} mmol/L`}</p>
+      </li>`).join('')
+    : '<li class="insight-empty">记录更多餐食后再比较</li>';
+
+  return `
+    <div class="detail-card insight-detail">
+      <p class="detail-kicker">${escapeHtml(reading.date)} · ${escapeHtml(activeSlotLabel)}</p>
+      <div class="insight-reading-heading">
+        <p class="detail-value" aria-label="${escapeHtml(`${activeSlotLabel}血糖 ${value} mmol/L，${statusLabel}`)}">${escapeHtml(value)}<small> mmol/L</small></p>
+        <span class="reading-status${isHigh ? ' is-high' : ''}" aria-label="状态：${escapeHtml(statusLabel)}">${escapeHtml(statusLabel)}</span>
+      </div>
+      <dl class="insight-meta">
+        <div><dt>实际测量</dt><dd>${escapeHtml(measuredTime)}</dd></div>
+        <div><dt>备注</dt><dd>${escapeHtml(reading.note || '无')}</dd></div>
+      </dl>
+      <section class="insight-change-card" aria-label="餐前餐后变化">
+        <p class="insight-section-label">餐前 → 餐后</p>
+        ${comparison}
+      </section>
+      <section class="insight-meal-card">
+        <div class="insight-section-heading"><h3>这餐吃了什么</h3><span>${escapeHtml(activeMealLabel)}</span></div>
+        ${mealBody}
+        <button class="secondary-button insight-meal-action" type="button" data-action="edit-meal" data-id="${escapeHtml(meal?.id ?? '')}" data-date="${escapeHtml(reading.date)}" data-meal="${escapeHtml(mealType)}">${escapeHtml(mealAction)}</button>
+      </section>
+      <section class="insight-history-card">
+        <p>${escapeHtml(history)}</p>
+      </section>
+      <section class="insight-associations" aria-labelledby="association-title">
+        <div class="insight-section-heading"><h3 id="association-title">可能相关</h3></div>
+        <ul>${associationCards}</ul>
+        <p class="insight-caution">仅表示你的历史记录中同时出现，不代表医学结论</p>
+      </section>
+      <div class="detail-actions">
+        <button type="button" data-action="edit">编辑血糖</button>
+        <button class="danger-button" type="button" data-action="delete">删除血糖</button>
       </div>
     </div>`;
 }
