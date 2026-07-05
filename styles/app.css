@@ -35,6 +35,7 @@ button { touch-action: manipulation; }
 h1, h2, p { margin-top: 0; }
 h1 { margin-bottom: 8px; font-size: clamp(2rem, 10vw, 2.8rem); letter-spacing: -.045em; }
 .page-header > p:last-child { max-width: 32rem; color: #57766e; line-height: 1.55; }
+.persistence-banner { margin: -10px 0 18px; padding: 12px 14px; border: 1px solid #cfe3dc; border-radius: 14px; background: #eef8f4; color: #2c6758; font-size: .84rem; font-weight: 700; }
 
 .grid-panel {
   min-width: 0;

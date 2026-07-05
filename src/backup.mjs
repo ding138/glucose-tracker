@@ -8,6 +8,8 @@ const UNSAFE_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const LOCAL_DATETIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?$/;
 const ISO_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
+const MAX_TREE_DEPTH = 64;
+const MAX_TREE_NODES = 100_000;
 
 function fail(message) {
   throw new Error(`备份无效：${message}`);
@@ -21,10 +23,18 @@ function isPlainObject(value) {
 }
 
 function checkSafeTree(value) {
-  if (!value || typeof value !== 'object') return;
-  for (const key of Object.keys(value)) {
-    if (UNSAFE_KEYS.has(key)) fail('包含不安全字段');
-    checkSafeTree(value[key]);
+  const stack = [{ value, depth: 0 }];
+  let nodes = 0;
+  while (stack.length) {
+    const current = stack.pop();
+    nodes += 1;
+    if (nodes > MAX_TREE_NODES) fail('内容节点过多，备份过于复杂');
+    if (current.depth > MAX_TREE_DEPTH) fail('内容层级过深');
+    if (!current.value || typeof current.value !== 'object') continue;
+    for (const key of Object.keys(current.value)) {
+      if (UNSAFE_KEYS.has(key)) fail('包含不安全字段');
+      stack.push({ value: current.value[key], depth: current.depth + 1 });
+    }
   }
 }
 
@@ -82,6 +92,7 @@ function validateIdentity(record) {
   if (!isoTimestamp(record.createdAt) || !isoTimestamp(record.updatedAt)) {
     fail('创建或更新时间不正确');
   }
+  if (new Date(record.updatedAt) < new Date(record.createdAt)) fail('更新时间不能早于创建时间');
 }
 
 function validateGlucose(record) {
@@ -93,7 +104,9 @@ function validateGlucose(record) {
   if (typeof record.slot !== 'string' || SLOT_IDS[record.slot] !== true) fail('血糖时段不正确');
   if (typeof record.value !== 'number' || !Number.isFinite(record.value)
     || record.value <= 0 || record.value > 50) fail('血糖值不正确');
-  if (!realLocalDateTime(record.measuredAt)) fail('测量时间不正确');
+  if (!realLocalDateTime(record.measuredAt) || !record.measuredAt.startsWith(`${record.date}T`)) {
+    fail('测量时间必须与记录日期一致');
+  }
   requiredString(record, 'note', { empty: true, max: 200 });
 }
 
@@ -110,10 +123,23 @@ function dataUrlParts(value) {
   try {
     const decoded = atob(payload);
     if (decoded.length !== size) throw new Error('size mismatch');
+    if (!hasImageMagic(mime, decoded)) throw new Error('magic mismatch');
     return { mime, decoded };
   } catch {
-    throw new Error('图片 data URL 不正确');
+    throw new Error('图片 data URL 或图片内容不正确');
   }
+}
+
+function hasImageMagic(mime, binary) {
+  const byte = (index) => binary.charCodeAt(index);
+  if (mime === 'image/jpeg') return binary.length >= 3
+    && byte(0) === 0xff && byte(1) === 0xd8 && byte(2) === 0xff;
+  if (mime === 'image/png') return binary.length >= 8
+    && [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+      .every((value, index) => byte(index) === value);
+  return binary.length >= 12
+    && binary.slice(0, 4) === 'RIFF'
+    && binary.slice(8, 12) === 'WEBP';
 }
 
 function validateMeal(record) {
@@ -123,7 +149,9 @@ function validateMeal(record) {
   validateIdentity(record);
   if (!realDate(record.date)) fail('用餐日期不正确');
   if (typeof record.meal !== 'string' || MEAL_IDS[record.meal] !== true) fail('餐次不正确');
-  if (!realLocalDateTime(record.eatenAt)) fail('用餐时间不正确');
+  if (!realLocalDateTime(record.eatenAt) || !record.eatenAt.startsWith(`${record.date}T`)) {
+    fail('用餐时间必须与记录日期一致');
+  }
   requiredString(record, 'foods', { max: 500 });
   if (record.photo !== null) {
     try {
@@ -135,17 +163,21 @@ function validateMeal(record) {
 }
 
 function validateJsonValue(value) {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return;
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) fail('设置数值必须有限');
-    return;
+  const stack = [value];
+  while (stack.length) {
+    const current = stack.pop();
+    if (current === null || typeof current === 'string' || typeof current === 'boolean') continue;
+    if (typeof current === 'number') {
+      if (!Number.isFinite(current)) fail('设置数值必须有限');
+      continue;
+    }
+    if (Array.isArray(current)) {
+      for (const entry of current) stack.push(entry);
+      continue;
+    }
+    if (!isPlainObject(current)) fail('设置值不正确');
+    for (const entry of Object.values(current)) stack.push(entry);
   }
-  if (Array.isArray(value)) {
-    value.forEach(validateJsonValue);
-    return;
-  }
-  if (!isPlainObject(value)) fail('设置值不正确');
-  for (const entry of Object.values(value)) validateJsonValue(entry);
 }
 
 function validateSetting(record) {
@@ -243,6 +275,7 @@ export async function blobToDataUrl(blob) {
   for (let offset = 0; offset < bytes.length; offset += chunkSize) {
     binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
   }
+  if (!hasImageMagic(mime, binary)) throw new Error('图片内容与格式不匹配');
   return `data:${mime};base64,${btoa(binary)}`;
 }
 
@@ -262,38 +295,30 @@ export async function backupMealsToBlobs(meals) {
 }
 
 export async function restoreBackup(database, text, operations) {
-  if (!operations || typeof operations.listStore !== 'function'
-    || typeof operations.replaceAll !== 'function') {
-    throw new TypeError('恢复操作需要 listStore 和 replaceAll');
+  if (!operations || typeof operations.replaceAll !== 'function') {
+    throw new TypeError('恢复操作需要 replaceAll');
   }
-  const [glucose, meals, settings] = await Promise.all([
-    operations.listStore(database, 'glucose'),
-    operations.listStore(database, 'meals'),
-    operations.listStore(database, 'settings'),
-  ]);
-  const snapshot = { glucose, meals, settings };
   const parsed = parseBackup(text);
   const replacement = {
     glucose: parsed.glucose,
     meals: await backupMealsToBlobs(parsed.meals),
     settings: parsed.settings,
   };
-
-  try {
-    await operations.replaceAll(database, replacement);
-  } catch (error) {
-    try {
-      await operations.replaceAll(database, snapshot);
-      return { status: 'rolled-back', error };
-    } catch (rollbackError) {
-      return { status: 'rollback-failed', error, rollbackError };
-    }
-  }
+  await operations.replaceAll(database, replacement);
   return { status: 'restored', data: replacement };
 }
 
-function csvCell(value) {
-  const text = String(value ?? '');
+function csvCell(value, userText = false) {
+  let text = String(value ?? '');
+  if (userText) {
+    const visibleIndex = text.search(/\S/u);
+    const leading = visibleIndex < 0 ? text : text.slice(0, visibleIndex);
+    const firstVisible = visibleIndex < 0 ? '' : text[visibleIndex];
+    if (/[\u0000-\u001f\u007f]/u.test(leading)
+      || /^[\u0000-\u001f\u007f=+\-@]$/u.test(firstVisible)) {
+      text = `'${text}`;
+    }
+  }
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
@@ -308,14 +333,18 @@ export function createGlucoseCsv(readings) {
     .sort((left, right) => right.localeCompare(left));
   const header = ['日期'];
   for (const [, label] of SLOTS) header.push(label, `${label}时间`, `${label}备注`);
-  const rows = [header];
+  const rows = [];
   for (const date of dates) {
     const row = [date];
     for (const [slot] of SLOTS) {
       const reading = byDateSlot.get(`${date}:${slot}`);
-      row.push(reading?.value ?? '', reading?.measuredAt ?? '', reading?.note ?? '');
+      row.push(
+        csvCell(reading?.value ?? ''),
+        csvCell(reading?.measuredAt ?? '', true),
+        csvCell(reading?.note ?? '', true),
+      );
     }
-    rows.push(row);
+    rows.push(row.join(','));
   }
-  return `\ufeff${rows.map((row) => row.map(csvCell).join(',')).join('\r\n')}`;
+  return `\ufeff${[header.map((cell) => csvCell(cell)).join(','), ...rows].join('\r\n')}`;
 }

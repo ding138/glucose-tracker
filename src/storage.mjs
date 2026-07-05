@@ -90,6 +90,16 @@ export async function listStore(database, storeName) {
   return records;
 }
 
+export async function listAllStores(database) {
+  const transaction = database.transaction(STORE_NAMES, 'readonly');
+  const completed = transactionComplete(transaction);
+  const requested = STORE_NAMES.map((storeName) => (
+    requestResult(transaction.objectStore(storeName).getAll())
+  ));
+  const [records] = await Promise.all([Promise.all(requested), completed]);
+  return Object.fromEntries(STORE_NAMES.map((storeName, index) => [storeName, records[index]]));
+}
+
 export async function putRecord(database, storeName, item, indexName, logicalKey) {
   const transaction = database.transaction(storeName, 'readwrite');
   const completed = transactionComplete(transaction);

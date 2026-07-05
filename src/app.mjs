@@ -1,11 +1,16 @@
 import { MAX_FILE_BYTES, compressPhoto } from './photo.mjs';
 import {
+  MAX_BACKUP_BYTES,
   blobToDataUrl,
-  createBackup,
   createGlucoseCsv,
   restoreBackup,
 } from './backup.mjs';
 import { AFTER_TO_MEAL, SLOTS } from './constants.mjs';
+import {
+  buildBackupText,
+  createDownloadUrlRegistry,
+  createPersistenceCoordinator,
+} from './data-ops.mjs';
 import { buildMealInsight } from './insights.mjs';
 import {
   createMealMutationGate,
@@ -15,6 +20,7 @@ import {
 import { normalizeGlucose, normalizeMeal } from './records.mjs';
 import {
   deleteRecord,
+  listAllStores,
   listStore,
   openDatabase,
   putRecord,
@@ -67,10 +73,27 @@ const exportJsonButton = document.querySelector('#export-json');
 const exportCsvButton = document.querySelector('#export-csv');
 const importInput = document.querySelector('#import-json');
 const dataStatus = document.querySelector('#data-status');
+const persistenceStatus = document.querySelector('#persistence-status');
 const sessionGate = createSessionGate();
 const dataOperationGate = createSessionGate();
 const mealMutationGate = createMealMutationGate();
 const mealPhotoUrls = new Map();
+const downloadUrlRegistry = createDownloadUrlRegistry();
+const { pendingDownloadUrls } = downloadUrlRegistry;
+const pendingPersistenceIdleUi = new Set();
+const persistenceCoordinator = createPersistenceCoordinator({
+  onStateChange(busy, label) {
+    persistenceStatus.hidden = !busy;
+    persistenceStatus.textContent = busy ? `数据操作进行中：${label}` : '';
+    if (busy) announce('数据操作进行中');
+    if (!busy) {
+      const callbacks = [...pendingPersistenceIdleUi];
+      pendingPersistenceIdleUi.clear();
+      for (const callback of callbacks) callback();
+    }
+    syncDataControls();
+  },
+});
 
 let database;
 let readings = [];
@@ -116,11 +139,20 @@ function fillRangeForm() {
   }
 }
 
-function setDataControlsDisabled(disabled) {
+function syncDataControls() {
+  const disabled = dataOperationActive || persistenceCoordinator.isBusy();
   for (const control of [exportJsonButton, exportCsvButton, importInput]) {
     control.disabled = disabled;
   }
   document.querySelector('.import-button')?.setAttribute('aria-disabled', String(disabled));
+}
+
+function restoreWhenPersistenceIdle(callback) {
+  if (persistenceCoordinator.isBusy()) {
+    pendingPersistenceIdleUi.add(callback);
+    return;
+  }
+  callback();
 }
 
 function beginDataOperation() {
@@ -130,7 +162,7 @@ function beginDataOperation() {
   }
   dataOperationActive = true;
   const token = dataOperationGate.begin();
-  setDataControlsDisabled(true);
+  syncDataControls();
   dataStatus.classList.remove('is-critical');
   dataStatus.textContent = '正在处理…';
   return token;
@@ -139,7 +171,7 @@ function beginDataOperation() {
 function finishDataOperation(token) {
   if (!dataOperationGate.isCurrent(token)) return;
   dataOperationActive = false;
-  setDataControlsDisabled(false);
+  syncDataControls();
 }
 
 function updateDataStatus(token, message, critical = false) {
@@ -150,7 +182,7 @@ function updateDataStatus(token, message, critical = false) {
 }
 
 function downloadBlob(blob, filename) {
-  const url = URL.createObjectURL(blob);
+  const url = downloadUrlRegistry.create(blob);
   const link = document.createElement('a');
   link.href = url;
   link.download = filename;
@@ -158,24 +190,30 @@ function downloadBlob(blob, filename) {
   document.body.append(link);
   link.click();
   link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  downloadUrlRegistry.releaseLater(url, 60_000);
 }
 
 async function exportJson(token) {
-  const backupMeals = await Promise.all(meals.map(async (meal) => ({
-    ...meal,
-    photo: meal.photo instanceof Blob ? await blobToDataUrl(meal.photo) : null,
-  })));
+  const snapshot = await persistenceCoordinator.runExclusive(
+    '准备完整备份',
+    () => listAllStores(database),
+  );
   if (!dataOperationGate.isCurrent(token)) return;
-  const backup = createBackup({ glucose: readings, meals: backupMeals, settings });
-  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json;charset=utf-8' });
+  const text = await buildBackupText(snapshot, { blobToDataUrl });
+  if (!dataOperationGate.isCurrent(token)) return;
+  const blob = new Blob([text], { type: 'application/json;charset=utf-8' });
   const date = recentDates(1)[0];
   downloadBlob(blob, `血糖记录-${date}.json`);
   updateDataStatus(token, '完整备份已导出');
 }
 
-function exportCsv(token) {
-  const blob = new Blob([createGlucoseCsv(readings)], { type: 'text/csv;charset=utf-8' });
+async function exportCsv(token) {
+  const snapshot = await persistenceCoordinator.runExclusive(
+    '准备 CSV',
+    () => listAllStores(database),
+  );
+  if (!dataOperationGate.isCurrent(token)) return;
+  const blob = new Blob([createGlucoseCsv(snapshot.glucose)], { type: 'text/csv;charset=utf-8' });
   const date = recentDates(1)[0];
   downloadBlob(blob, `血糖记录-${date}.csv`);
   updateDataStatus(token, 'CSV 已导出');
@@ -393,12 +431,17 @@ glucoseForm.addEventListener('submit', async (event) => {
     const input = Object.fromEntries(new FormData(glucoseForm));
     if (!input.id) delete input.id;
     const normalized = normalizeGlucose(input);
-    await putRecord(database, 'glucose', normalized, 'dateSlot', [normalized.date, normalized.slot]);
+    await persistenceCoordinator.runExclusive(
+      '保存血糖',
+      () => putRecord(database, 'glucose', normalized, 'dateSlot', [normalized.date, normalized.slot]),
+    );
     announce(mutationFeedback('save', 'success'));
   } catch (error) {
     if (sessionGate.isCurrent(session)) {
       glucoseError.textContent = mutationFeedback('save', 'mutation-error', error?.message);
-      submitButton.disabled = false;
+      restoreWhenPersistenceIdle(() => {
+        if (sessionGate.isCurrent(session) && glucoseDialog.open) submitButton.disabled = false;
+      });
     }
     return;
   }
@@ -433,34 +476,40 @@ mealForm.addEventListener('submit', async (event) => {
   let storedMeal;
 
   try {
-    const existing = resolution.source ?? resolution.target;
-    input.photo = existing?.photo ?? null;
-    if (existing) {
-      input.id = existing.id;
-      input.createdAt = existing.createdAt;
-    } else if (!input.id) {
-      delete input.id;
-    }
+    storedMeal = await persistenceCoordinator.runExclusive(
+      '保存用餐',
+      async () => {
+        const existing = resolution.source ?? resolution.target;
+        input.photo = existing?.photo ?? null;
+        if (existing) {
+          input.id = existing.id;
+          input.createdAt = existing.createdAt;
+        } else if (!input.id) {
+          delete input.id;
+        }
 
-    const photo = formData.get('photo');
-    if (photo instanceof Blob && photo.size > 0) {
-      try {
-        input.photo = await compressPhoto(photo, { maxEdge: 2048 });
-      } catch {
-        photoWarning = '照片处理失败（最大 20MB，最长边 2048 像素）';
+        const photo = formData.get('photo');
+        if (photo instanceof Blob && photo.size > 0) {
+          try {
+            input.photo = await compressPhoto(photo, { maxEdge: 2048 });
+          } catch {
+            photoWarning = '照片处理失败（最大 20MB，最长边 2048 像素）';
+          }
+        }
+
+        if (!mealMutationGate.isCurrent(mutation)) return null;
+        const normalized = normalizeMeal(input);
+        if (!mealMutationGate.isCurrent(mutation)) return null;
+        return putRecord(
+          database,
+          'meals',
+          normalized,
+          'dateMeal',
+          [normalized.date, normalized.meal],
+        );
       }
-    }
-
-    if (!mealMutationGate.isCurrent(mutation)) return;
-    const normalized = normalizeMeal(input);
-    if (!mealMutationGate.isCurrent(mutation)) return;
-    storedMeal = await putRecord(
-      database,
-      'meals',
-      normalized,
-      'dateMeal',
-      [normalized.date, normalized.meal],
     );
+    if (!storedMeal) return;
     if (!mealMutationGate.isCurrent(mutation)) return;
     announce(photoWarning || mutationFeedback('save', 'success'));
 
@@ -490,7 +539,13 @@ mealForm.addEventListener('submit', async (event) => {
   } finally {
     const isCurrent = mealMutationGate.isCurrent(mutation);
     mealMutationGate.endMutation(mutation);
-    if (isCurrent && mealDialog.open) setMealFormDisabled(false);
+    if (isCurrent) {
+      restoreWhenPersistenceIdle(() => {
+        if (mealDialog.open && mealSession === mutation.session && !mealMutationGate.isMutating()) {
+          setMealFormDisabled(false);
+        }
+      });
+    }
   }
 });
 
@@ -515,7 +570,10 @@ mealForm.addEventListener('click', async (event) => {
 
   try {
     if (!mealMutationGate.isCurrent(mutation)) return;
-    await deleteRecord(database, 'meals', meal.id);
+    await persistenceCoordinator.runExclusive(
+      '删除用餐',
+      () => deleteRecord(database, 'meals', meal.id),
+    );
     if (!mealMutationGate.isCurrent(mutation)) return;
     announce(mutationFeedback('delete', 'success'));
 
@@ -535,7 +593,13 @@ mealForm.addEventListener('click', async (event) => {
   } finally {
     const isCurrent = mealMutationGate.isCurrent(mutation);
     mealMutationGate.endMutation(mutation);
-    if (isCurrent && mealDialog.open) setMealFormDisabled(false);
+    if (isCurrent) {
+      restoreWhenPersistenceIdle(() => {
+        if (mealDialog.open && mealSession === mutation.session && !mealMutationGate.isMutating()) {
+          setMealFormDisabled(false);
+        }
+      });
+    }
   }
 });
 
@@ -566,14 +630,19 @@ detailSheet.addEventListener('click', async (event) => {
     detailError.textContent = '';
     deleteButton.disabled = true;
     try {
-      await deleteRecord(database, 'glucose', reading.id);
+      await persistenceCoordinator.runExclusive(
+        '删除血糖',
+        () => deleteRecord(database, 'glucose', reading.id),
+      );
       announce(mutationFeedback('delete', 'success'));
     } catch (error) {
       const message = mutationFeedback('delete', 'mutation-error', error?.message);
       announce(message);
       if (detailSheet.open && selectedReading?.id === reading.id) {
         detailError.textContent = message;
-        deleteButton.disabled = false;
+        restoreWhenPersistenceIdle(() => {
+          if (detailSheet.open && selectedReading?.id === reading.id) deleteButton.disabled = false;
+        });
       }
       return;
     }
@@ -630,7 +699,10 @@ rangesForm.addEventListener('submit', async (event) => {
       };
     }
     const ranges = normalizeRangeSettings(input);
-    await putSetting(database, 'ranges', ranges);
+    await persistenceCoordinator.runExclusive(
+      '保存范围',
+      () => putSetting(database, 'ranges', ranges),
+    );
     const record = { key: 'ranges', value: ranges };
     settings = [...settings.filter((item) => item.key !== 'ranges'), record];
     paintGrid();
@@ -639,7 +711,7 @@ rangesForm.addEventListener('submit', async (event) => {
   } catch (error) {
     rangesError.textContent = error?.message || '范围保存失败，请稍后重试';
   } finally {
-    submitButton.disabled = false;
+    restoreWhenPersistenceIdle(() => { submitButton.disabled = false; });
   }
 });
 
@@ -655,11 +727,11 @@ exportJsonButton.addEventListener('click', async () => {
   }
 });
 
-exportCsvButton.addEventListener('click', () => {
+exportCsvButton.addEventListener('click', async () => {
   const token = beginDataOperation();
   if (token === null) return;
   try {
-    exportCsv(token);
+    await exportCsv(token);
   } catch (error) {
     updateDataStatus(token, `CSV 导出失败：${error?.message || '请稍后重试'}`);
   } finally {
@@ -676,18 +748,12 @@ importInput.addEventListener('change', async () => {
   if (token === null) return;
 
   try {
-    const text = await file.text();
+    if (file.size > MAX_BACKUP_BYTES) throw new Error('备份不能超过 50MB');
+    await persistenceCoordinator.runExclusive('恢复备份', async () => {
+      const text = await file.text();
+      await restoreBackup(database, text, { replaceAll });
+    });
     if (!dataOperationGate.isCurrent(token)) return;
-    const result = await restoreBackup(database, text, { listStore, replaceAll });
-    if (!dataOperationGate.isCurrent(token)) return;
-    if (result.status === 'rollback-failed') {
-      updateDataStatus(token, '严重错误：恢复失败且原数据回滚失败，请勿继续操作并保留当前页面', true);
-      return;
-    }
-    if (result.status === 'rolled-back') {
-      updateDataStatus(token, '恢复失败，原数据已保留');
-      return;
-    }
     try {
       await loadRecords();
     } catch {
@@ -722,6 +788,7 @@ async function start() {
 
 window.addEventListener('pagehide', (event) => {
   if (!shouldReleasePageResources(event)) return;
+  if (pendingDownloadUrls.size > 0) downloadUrlRegistry.releaseAll();
   revokeMealCardPhotoUrls();
   clearMealPreview();
 });
