@@ -17,8 +17,8 @@ body {
     linear-gradient(155deg, #e9faf4 0%, #f8fcfa 58%, #e6f5ef 100%);
 }
 
-button, input, textarea { font: inherit; }
-button, input, textarea { min-height: 44px; }
+button, input, textarea, select { font: inherit; }
+button, input, textarea, select { min-height: 44px; }
 button { touch-action: manipulation; }
 
 .app-shell {
@@ -44,6 +44,38 @@ h1 { margin-bottom: 8px; font-size: clamp(2rem, 10vw, 2.8rem); letter-spacing: -
   box-shadow: 0 20px 48px rgba(32, 95, 77, .12);
   backdrop-filter: blur(20px);
 }
+
+.meals-panel {
+  min-width: 0;
+  margin-top: 20px;
+  overflow: hidden;
+  border: 1px solid rgba(62, 121, 105, .14);
+  border-radius: 22px;
+  background: rgba(255, 255, 255, .78);
+  box-shadow: 0 20px 48px rgba(32, 95, 77, .09);
+}
+.compact-button { min-height: 44px; padding: 0 15px; border: 0; border-radius: 13px; }
+.today-meals-grid { display: grid; gap: 10px; padding: 0 14px 16px; }
+.meal-card, .meal-empty {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  min-height: 72px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #dbeae5;
+  border-radius: 15px;
+  background: #fbfefd;
+  color: inherit;
+  text-align: left;
+}
+.meal-card img { width: 72px; height: 100%; min-height: 72px; object-fit: cover; }
+.meal-card:not(:has(img)) { grid-template-columns: 1fr; }
+.meal-card-body { display: grid; gap: 5px; min-width: 0; padding: 12px 14px; }
+.meal-card-heading { display: flex; justify-content: space-between; gap: 12px; }
+.meal-card-heading time { color: #6d8981; font-size: .8rem; }
+.meal-foods { overflow: hidden; color: #53736b; font-size: .84rem; text-overflow: ellipsis; white-space: nowrap; }
+.meal-empty { grid-template-columns: 1fr auto; align-items: center; padding: 0 14px; border-style: dashed; color: #315f54; }
+.meal-empty span { color: #578278; font-size: .8rem; }
 
 .section-heading { display: flex; align-items: end; justify-content: space-between; gap: 16px; padding: 20px 18px 14px; }
 .section-heading h2 { margin-bottom: 3px; font-size: 1.18rem; }
@@ -96,9 +128,13 @@ dialog::backdrop { background: rgba(13, 43, 35, .42); backdrop-filter: blur(3px)
 .icon-button { width: 44px; border: 0; border-radius: 50%; background: #eef6f3; color: #4b7168; font-size: 1.55rem; }
 form label { display: grid; gap: 7px; margin-bottom: 15px; color: #305b51; font-size: .88rem; font-weight: 650; }
 form label span { color: #78928b; font-size: .75rem; font-weight: 500; }
-input, textarea { width: 100%; padding: 11px 13px; border: 1px solid #c9ddd6; border-radius: 12px; background: #fbfefd; color: #173f36; outline: none; }
+input, textarea, select { width: 100%; padding: 11px 13px; border: 1px solid #c9ddd6; border-radius: 12px; background: #fbfefd; color: #173f36; outline: none; }
 textarea { resize: vertical; }
-input:focus, textarea:focus { border-color: #31846e; box-shadow: 0 0 0 3px rgba(49, 132, 110, .13); }
+input:focus, textarea:focus, select:focus { border-color: #31846e; box-shadow: 0 0 0 3px rgba(49, 132, 110, .13); }
+.meal-photo-preview { margin: -2px 0 10px; overflow: hidden; border-radius: 14px; background: #eaf4f0; }
+.meal-photo-preview img { display: block; width: 100%; max-height: 220px; object-fit: cover; }
+.photo-status { min-height: 1.2em; margin-bottom: 4px; color: #55776e; font-size: .8rem; }
+.meal-delete { margin: 0 0 10px; }
 .form-error { min-height: 1.3em; margin-bottom: 8px; color: #ae363d; font-size: .82rem; }
 .form-actions, .detail-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .primary-button, .secondary-button, .danger-button, dialog > button { border: 0; border-radius: 13px; font-weight: 700; }

@@ -1,4 +1,4 @@
-import { DEFAULT_RANGES, SLOTS } from './constants.mjs';
+import { DEFAULT_RANGES, MEALS, SLOTS } from './constants.mjs';
 
 export function escapeHtml(value) {
   return String(value ?? '')
@@ -23,6 +23,17 @@ export function recentDates(count, from = new Date()) {
 
 export function slotLabel(slot) {
   return SLOTS.find(([id]) => id === slot)?.[1] ?? slot;
+}
+
+export function mealLabel(meal) {
+  return MEALS.find(([id]) => id === meal)?.[1] ?? meal;
+}
+
+export function mealForTime(date = new Date()) {
+  const hour = date.getHours();
+  if (hour < 11) return 'breakfast';
+  if (hour < 16) return 'lunch';
+  return 'dinner';
 }
 
 export function createSessionGate() {
@@ -115,4 +126,35 @@ export function renderFilledCellDetail(reading) {
         <button class="danger-button" type="button" data-action="delete">删除</button>
       </div>
     </div>`;
+}
+
+export function renderMealCard(meal, photoUrl = '') {
+  const label = mealLabel(meal.meal);
+  const eatenTime = String(meal.eatenAt ?? '').slice(11, 16) || '未填写';
+  const photo = photoUrl
+    ? `<img src="${escapeHtml(photoUrl)}" alt="${escapeHtml(`${label}用餐照片`)}">`
+    : '';
+
+  return `<button class="meal-card" type="button" data-action="edit-meal" data-id="${escapeHtml(meal.id)}" data-date="${escapeHtml(meal.date)}" data-meal="${escapeHtml(meal.meal)}" aria-label="${escapeHtml(`编辑${label}用餐记录`)}">
+    ${photo}
+    <span class="meal-card-body">
+      <span class="meal-card-heading"><strong>${escapeHtml(label)}</strong><time datetime="${escapeHtml(meal.eatenAt ?? '')}">${escapeHtml(eatenTime)}</time></span>
+      <span class="meal-foods">${escapeHtml(meal.foods)}</span>
+    </span>
+  </button>`;
+}
+
+export function renderTodayMeals(today, meals, photoUrls = new Map()) {
+  const mealsByType = new Map(
+    meals.filter((meal) => meal.date === today).map((meal) => [meal.meal, meal]),
+  );
+  const photoFor = (meal) => (
+    typeof photoUrls?.get === 'function' ? photoUrls.get(meal.id) : photoUrls?.[meal.id]
+  ) ?? '';
+
+  return `<div class="today-meals-grid">${MEALS.map(([mealId, label]) => {
+    const meal = mealsByType.get(mealId);
+    if (meal) return renderMealCard(meal, photoFor(meal));
+    return `<button class="meal-empty" type="button" data-action="add-meal" data-date="${escapeHtml(today)}" data-meal="${escapeHtml(mealId)}" aria-label="记录${escapeHtml(label)}"><strong>${escapeHtml(label)}</strong><span>＋ 添加记录</span></button>`;
+  }).join('')}</div>`;
 }

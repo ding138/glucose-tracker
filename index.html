@@ -22,6 +22,14 @@
       </div>
       <div id="grid" aria-busy="true"><p class="loading">正在加载记录…</p></div>
     </section>
+
+    <section class="meals-panel" aria-labelledby="meals-heading">
+      <div class="section-heading">
+        <div><p class="eyebrow">饮食记录</p><h2 id="meals-heading">今日用餐</h2></div>
+        <button class="primary-button compact-button" id="open-meal-dialog" type="button">记录用餐</button>
+      </div>
+      <div id="today-meals" aria-busy="true"><p class="loading">正在加载用餐记录…</p></div>
+    </section>
   </main>
 
   <dialog id="glucose-dialog" aria-labelledby="glucose-title">
@@ -58,9 +66,40 @@
   </dialog>
 
   <dialog id="meal-dialog" aria-labelledby="meal-title">
-    <h2 id="meal-title">餐食记录</h2>
-    <p>此功能暂不可用。</p>
-    <button type="button" data-close="meal-dialog">知道了</button>
+    <form id="meal-form">
+      <div class="dialog-heading">
+        <div><p class="eyebrow">用餐记录</p><h2 id="meal-title">记录用餐</h2></div>
+        <button class="icon-button" type="button" data-close="meal-dialog" aria-label="取消">×</button>
+      </div>
+      <input name="date" type="hidden">
+      <input name="id" type="hidden">
+      <label>餐次
+        <select name="meal" required>
+          <option value="breakfast">早餐</option>
+          <option value="lunch">午餐</option>
+          <option value="dinner">晚餐</option>
+        </select>
+      </label>
+      <label>用餐时间
+        <input type="datetime-local" name="eatenAt" required>
+      </label>
+      <label>吃了什么
+        <textarea name="foods" rows="3" maxlength="500" placeholder="例如：米饭、青菜、鱼" required></textarea>
+      </label>
+      <label class="photo-picker">用餐照片 <span>选填，最大 20MB</span>
+        <input type="file" name="photo" accept="image/*" capture="environment">
+      </label>
+      <div id="meal-photo-preview" class="meal-photo-preview" hidden>
+        <img alt="">
+      </div>
+      <p id="meal-photo-status" class="photo-status" role="status"></p>
+      <p id="meal-error" class="form-error" role="alert"></p>
+      <button class="danger-button full-button meal-delete" type="button" data-action="delete-meal" hidden>删除这餐</button>
+      <div class="form-actions">
+        <button class="secondary-button" type="button" data-close="meal-dialog">取消</button>
+        <button class="primary-button" type="submit">保存</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="settings-dialog" aria-labelledby="settings-title">
