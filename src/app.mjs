@@ -1,6 +1,13 @@
 import { normalizeGlucose } from './records.mjs';
 import { deleteRecord, listStore, openDatabase, putRecord } from './storage.mjs';
-import { recentDates, renderFilledCellDetail, renderGrid, slotLabel } from './ui.mjs';
+import {
+  createSessionGate,
+  mutationFeedback,
+  recentDates,
+  renderFilledCellDetail,
+  renderGrid,
+  slotLabel,
+} from './ui.mjs';
 
 const grid = document.querySelector('#grid');
 const glucoseDialog = document.querySelector('#glucose-dialog');
@@ -9,7 +16,9 @@ const glucoseTitle = document.querySelector('#glucose-title');
 const glucoseError = document.querySelector('#glucose-error');
 const detailSheet = document.querySelector('#detail-sheet');
 const detailContent = document.querySelector('#detail-content');
+const detailError = document.querySelector('#detail-error');
 const announcer = document.querySelector('#announcer');
+const sessionGate = createSessionGate();
 
 let database;
 let readings = [];
@@ -49,18 +58,27 @@ async function loadRecords() {
 }
 
 function openEditor(reading = null, cell = null) {
+  sessionGate.begin();
   glucoseForm.reset();
   glucoseError.textContent = '';
-  glucoseTitle.textContent = reading ? '编辑记录' : `记录${slotLabel(cell.dataset.slot)}`;
-  glucoseForm.elements.date.value = reading?.date ?? cell.dataset.date;
-  glucoseForm.elements.slot.value = reading?.slot ?? cell.dataset.slot;
+  glucoseForm.querySelector('[type="submit"]').disabled = false;
+  const date = reading?.date ?? cell?.dataset.date;
+  const slot = reading?.slot ?? cell?.dataset.slot;
+  glucoseTitle.textContent = reading ? '编辑记录' : `记录${slotLabel(slot)}`;
+  glucoseForm.elements.date.value = date;
+  glucoseForm.elements.slot.value = slot;
   glucoseForm.elements.id.value = reading?.id ?? '';
   glucoseForm.elements.value.value = reading?.value ?? '';
   glucoseForm.elements.measuredAt.value = reading?.measuredAt
-    ?? localDateTime(cell.dataset.date);
+    ?? localDateTime(date);
   glucoseForm.elements.note.value = reading?.note ?? '';
   glucoseDialog.showModal();
 }
+
+glucoseDialog.addEventListener('close', () => {
+  sessionGate.begin();
+  glucoseError.textContent = '';
+});
 
 grid.addEventListener('click', (event) => {
   const cell = event.target.closest('.glucose-cell');
@@ -71,12 +89,14 @@ grid.addEventListener('click', (event) => {
     return;
   }
   selectedReading = reading;
+  detailError.textContent = '';
   detailContent.innerHTML = renderFilledCellDetail(reading);
   detailSheet.showModal();
 });
 
 glucoseForm.addEventListener('submit', async (event) => {
   event.preventDefault();
+  const session = sessionGate.capture();
   glucoseError.textContent = '';
   const submitButton = glucoseForm.querySelector('[type="submit"]');
   submitButton.disabled = true;
@@ -85,13 +105,20 @@ glucoseForm.addEventListener('submit', async (event) => {
     if (!input.id) delete input.id;
     const normalized = normalizeGlucose(input);
     await putRecord(database, 'glucose', normalized, 'dateSlot', [normalized.date, normalized.slot]);
-    await loadRecords();
-    glucoseDialog.close();
-    announce('已保存');
+    announce(mutationFeedback('save', 'success'));
   } catch (error) {
-    glucoseError.textContent = `保存失败：${error?.message || '请稍后重试'}`;
-  } finally {
-    submitButton.disabled = false;
+    if (sessionGate.isCurrent(session)) {
+      glucoseError.textContent = mutationFeedback('save', 'mutation-error', error?.message);
+      submitButton.disabled = false;
+    }
+    return;
+  }
+
+  if (sessionGate.isCurrent(session)) glucoseDialog.close();
+  try {
+    await loadRecords();
+  } catch {
+    announce(mutationFeedback('save', 'refresh-error'));
   }
 });
 
@@ -106,16 +133,30 @@ detailSheet.addEventListener('click', async (event) => {
   }
   if (action === 'delete' && confirm('确定删除这条血糖记录吗？')) {
     const deleteButton = event.target.closest('button');
+    const reading = selectedReading;
+    detailError.textContent = '';
     deleteButton.disabled = true;
     try {
-      await deleteRecord(database, 'glucose', selectedReading.id);
-      await loadRecords();
+      await deleteRecord(database, 'glucose', reading.id);
+      announce(mutationFeedback('delete', 'success'));
+    } catch (error) {
+      const message = mutationFeedback('delete', 'mutation-error', error?.message);
+      announce(message);
+      if (detailSheet.open && selectedReading?.id === reading.id) {
+        detailError.textContent = message;
+        deleteButton.disabled = false;
+      }
+      return;
+    }
+
+    if (detailSheet.open && selectedReading?.id === reading.id) {
       detailSheet.close();
       selectedReading = null;
-      announce('已删除');
-    } catch (error) {
-      announce(`删除失败：${error?.message || '请稍后重试'}`);
-      deleteButton.disabled = false;
+    }
+    try {
+      await loadRecords();
+    } catch {
+      announce(mutationFeedback('delete', 'refresh-error'));
     }
   }
 });

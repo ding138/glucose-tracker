@@ -25,12 +25,60 @@ export function slotLabel(slot) {
   return SLOTS.find(([id]) => id === slot)?.[1] ?? slot;
 }
 
+export function createSessionGate() {
+  let current = 0;
+  return Object.freeze({
+    begin() {
+      current += 1;
+      return current;
+    },
+    capture() {
+      return current;
+    },
+    isCurrent(token) {
+      return token === current;
+    },
+  });
+}
+
+export function mutationFeedback(action, outcome, detail = '请稍后重试') {
+  const labels = action === 'delete'
+    ? { done: '已删除', verb: '删除' }
+    : { done: '已保存', verb: '保存' };
+  if (outcome === 'success') return labels.done;
+  if (outcome === 'refresh-error') {
+    return `${labels.done}，但列表刷新失败，请重新打开页面`;
+  }
+  return `${labels.verb}失败：${detail || '请稍后重试'}`;
+}
+
+export function mergeRanges(ranges = {}) {
+  const merged = Object.fromEntries(Object.entries(DEFAULT_RANGES).map(
+    ([slot, range]) => [slot, { ...range }],
+  ));
+  const allowedSlots = new Set(SLOTS.map(([slot]) => slot));
+  if (!ranges || typeof ranges !== 'object' || Array.isArray(ranges)) return merged;
+
+  for (const [slot, range] of Object.entries(ranges)) {
+    if (!allowedSlots.has(slot) || !range || typeof range !== 'object' || Array.isArray(range)) {
+      continue;
+    }
+    const rawMax = range.max;
+    if (typeof rawMax !== 'number' && typeof rawMax !== 'string') continue;
+    if (typeof rawMax === 'string' && rawMax.trim() === '') continue;
+    const max = Number(rawMax);
+    if (!Number.isFinite(max)) continue;
+    merged[slot] = { ...(merged[slot] ?? {}), max };
+  }
+  return merged;
+}
+
 export function renderGrid(dates, readings, ranges = {}) {
   const readingsByCell = new Map(readings.map((reading) => [
     `${reading.date}:${reading.slot}`,
     reading,
   ]));
-  const activeRanges = { ...DEFAULT_RANGES, ...ranges };
+  const activeRanges = mergeRanges(ranges);
 
   const header = SLOTS.map(([, label]) => `<th scope="col">${escapeHtml(label)}</th>`).join('');
   const rows = dates.map((date) => {
@@ -44,7 +92,8 @@ export function renderGrid(dates, readings, ranges = {}) {
       const value = reading
         ? `<span class="cell-value">${escapeHtml(numericValue.toFixed(1))}</span>`
         : '';
-      return `<td><button class="${className}" type="button" data-date="${escapeHtml(date)}" data-slot="${escapeHtml(slot)}" data-id="${escapeHtml(reading?.id ?? '')}" aria-label="${escapeHtml(`${date} ${label}${reading ? ` ${numericValue.toFixed(1)}` : ' 未记录'}`)}">${value}</button></td>`;
+      const state = isHigh ? ' 偏高' : '';
+      return `<td><button class="${className}" type="button" data-date="${escapeHtml(date)}" data-slot="${escapeHtml(slot)}" data-id="${escapeHtml(reading?.id ?? '')}" aria-label="${escapeHtml(`${date} ${label}${reading ? ` ${numericValue.toFixed(1)}${state}` : ' 未记录'}`)}">${value}</button></td>`;
     }).join('');
     return `<tr><th class="date-column" scope="row">${escapeHtml(date)}</th>${cells}</tr>`;
   }).join('');
