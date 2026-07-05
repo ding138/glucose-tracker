@@ -9,14 +9,16 @@ function requestResult(request) {
   });
 }
 
-function transactionComplete(transaction) {
+function transactionComplete(transaction, waitForAbort = false) {
   return new Promise((resolve, reject) => {
+    let transactionError;
     transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(
-      transaction.error ?? new Error('IndexedDB transaction failed'),
-    );
+    transaction.onerror = () => {
+      transactionError = transaction.error ?? new Error('IndexedDB transaction failed');
+      if (!waitForAbort) reject(transactionError);
+    };
     transaction.onabort = () => reject(
-      transaction.error ?? new Error('IndexedDB transaction aborted'),
+      transaction.error ?? transactionError ?? new Error('IndexedDB transaction aborted'),
     );
   });
 }
@@ -54,23 +56,28 @@ function upgradeDatabase(request) {
 export function openDatabase() {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
-    let rejected = false;
+    let settled = false;
 
     request.onupgradeneeded = () => upgradeDatabase(request);
     request.onsuccess = () => {
-      if (rejected) {
+      if (settled) {
         request.result.close();
         return;
       }
-      resolve(request.result);
+      settled = true;
+      const database = request.result;
+      database.onversionchange = () => database.close();
+      resolve(database);
     };
     request.onerror = () => {
-      rejected = true;
+      if (settled) return;
+      settled = true;
       reject(request.error ?? new Error('IndexedDB open failed'));
     };
     request.onblocked = () => {
-      rejected = true;
-      reject(request.error ?? new Error('IndexedDB open blocked'));
+      if (settled) return;
+      settled = true;
+      reject(new Error('数据库升级被其他页面阻止'));
     };
   });
 }
@@ -109,19 +116,53 @@ export async function deleteRecord(database, storeName, id) {
 }
 
 export async function replaceAll(database, recordsByStore) {
-  const transaction = database.transaction(STORE_NAMES, 'readwrite');
-  const completed = transactionComplete(transaction);
-  const requests = [];
-
-  for (const storeName of STORE_NAMES) {
-    const store = transaction.objectStore(storeName);
-    requests.push(requestResult(store.clear()));
-    for (const item of recordsByStore[storeName] ?? []) {
-      requests.push(requestResult(store.put(item)));
-    }
+  if (
+    !recordsByStore
+    || typeof recordsByStore !== 'object'
+    || !STORE_NAMES.every((storeName) => Array.isArray(recordsByStore[storeName]))
+  ) {
+    throw new TypeError('replaceAll requires an array for every store');
   }
 
-  await Promise.all([...requests, completed]);
+  const transaction = database.transaction(STORE_NAMES, 'readwrite');
+  const completed = transactionComplete(transaction, true);
+  const requests = [];
+
+  try {
+    for (const storeName of STORE_NAMES) {
+      const store = transaction.objectStore(storeName);
+      requests.push(store.clear());
+      for (const item of recordsByStore[storeName]) {
+        requests.push(store.put(item));
+      }
+    }
+  } catch (error) {
+    try {
+      transaction.abort();
+    } catch {
+      throw error;
+    }
+    try {
+      await completed;
+    } catch {
+      // Reject with the synchronous operation error after rollback finishes.
+    }
+    throw error;
+  }
+
+  const operationOutcome = Promise.all(requests.map(requestResult)).then(
+    () => ({ error: null }),
+    (error) => ({ error }),
+  );
+  let transactionError = null;
+  try {
+    await completed;
+  } catch (error) {
+    transactionError = error;
+  }
+  const { error: operationError } = await operationOutcome;
+  if (operationError) throw operationError;
+  if (transactionError) throw transactionError;
 }
 
 export function mergeByLogicalKey(current, incoming, keyOf) {

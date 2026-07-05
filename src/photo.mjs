@@ -1,4 +1,6 @@
 const PHOTO_ERROR = '无法处理这张照片';
+export const MAX_FILE_BYTES = 20 * 1024 * 1024;
+export const MAX_EDGE = 2048;
 
 function isValidNumber(value) {
   return typeof value === 'number' && Number.isFinite(value);
@@ -18,8 +20,17 @@ export async function compressPhoto(file, options = {}) {
 
   try {
     const { maxEdge = 1280, quality = 0.78 } = options ?? {};
-    if (!(file instanceof Blob)) throw new Error(PHOTO_ERROR);
-    if (!isValidNumber(maxEdge) || maxEdge <= 0) throw new Error(PHOTO_ERROR);
+    if (
+      !(file instanceof Blob)
+      || !isValidNumber(file.size)
+      || file.size <= 0
+      || file.size > MAX_FILE_BYTES
+    ) {
+      throw new Error(PHOTO_ERROR);
+    }
+    if (!isValidNumber(maxEdge) || maxEdge <= 0 || maxEdge > MAX_EDGE) {
+      throw new Error(PHOTO_ERROR);
+    }
     if (!isValidNumber(quality) || quality <= 0 || quality > 1) {
       throw new Error(PHOTO_ERROR);
     }
