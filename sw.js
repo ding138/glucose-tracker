@@ -1,12 +1,19 @@
-const CACHE_NAME = 'glucose-tracker-v1';
-const CACHE_PREFIX = 'glucose-tracker-';
+const ASSET_REVISION = 'f0fc4c869120230ce5da67e7d0bb386d74b69ff23a3ed7f6aa4fbc15e01d78e7';
+const SCOPE_KEY = encodeURIComponent(new URL(self.registration.scope).pathname);
+const CACHE_PREFIX = `glucose-tracker-${SCOPE_KEY}-`;
+const CACHE_NAME = `${CACHE_PREFIX}${ASSET_REVISION}`;
 const ASSETS = [
   './',
   './index.html',
   './styles/app.css',
   './manifest.webmanifest',
   './icons/icon.svg',
+  './icons/apple-touch-icon.png',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/maskable-512.png',
   './src/app.mjs',
+  './src/pwa.mjs',
   './src/constants.mjs',
   './src/records.mjs',
   './src/storage.mjs',
@@ -17,6 +24,7 @@ const ASSETS = [
   './src/backup.mjs',
   './src/data-ops.mjs'
 ];
+const STATIC_URLS = new Set(ASSETS.map((asset) => new URL(asset, self.registration.scope).href));
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)));
@@ -32,11 +40,10 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-async function updateCachedResponse(request) {
+async function updateCachedResponse(cache, request) {
   try {
     const response = await fetch(request);
     if (response.ok) {
-      const cache = await caches.open(CACHE_NAME);
       await cache.put(request, response.clone());
     }
   } catch {
@@ -44,26 +51,33 @@ async function updateCachedResponse(request) {
   }
 }
 
-async function cachedFirst(event) {
+async function cachedStaticFirst(event) {
   const { request } = event;
-  const cached = await caches.match(request);
+  const cache = await caches.open(CACHE_NAME);
+  const cached = await cache.match(request);
   if (cached) {
-    event.waitUntil(updateCachedResponse(request));
+    event.waitUntil(updateCachedResponse(cache, request));
     return cached;
   }
 
-  try {
-    const response = await fetch(request);
-    if (response.ok) {
-      const cache = await caches.open(CACHE_NAME);
+  const response = await fetch(request);
+  if (response.ok) {
+    try {
       await cache.put(request, response.clone());
+    } catch {
+      // Storage quota errors must not hide a successful network response.
     }
-    return response;
+  }
+  return response;
+}
+
+async function networkNavigation(request) {
+  try {
+    return await fetch(request);
   } catch (error) {
-    if (request.mode === 'navigate') {
-      const shell = await caches.match('./index.html') ?? await caches.match('./');
-      if (shell) return shell;
-    }
+    const cache = await caches.open(CACHE_NAME);
+    const shell = await cache.match('./index.html') ?? await cache.match('./');
+    if (shell) return shell;
     throw error;
   }
 }
@@ -71,5 +85,9 @@ async function cachedFirst(event) {
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
-  event.respondWith(cachedFirst(event));
+  if (request.mode === 'navigate') {
+    event.respondWith(networkNavigation(request));
+    return;
+  }
+  if (STATIC_URLS.has(request.url)) event.respondWith(cachedStaticFirst(event));
 });

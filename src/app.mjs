@@ -18,6 +18,7 @@ import {
   shouldReleasePageResources,
 } from './meal-state.mjs';
 import { normalizeGlucose, normalizeMeal } from './records.mjs';
+import { registerOffline } from './pwa.mjs';
 import {
   deleteRecord,
   listAllStores,
@@ -793,22 +794,9 @@ function showPwaStatus(message) {
   announce(message);
 }
 
-window.addEventListener('load', async () => {
+window.addEventListener('load', () => {
   if (!('serviceWorker' in navigator)) return;
-  try {
-    const registration = await navigator.serviceWorker.register('./sw.js');
-    registration.addEventListener('updatefound', () => {
-      const worker = registration.installing;
-      if (!worker) return;
-      worker.addEventListener('statechange', () => {
-        if (worker.state === 'installed' && navigator.serviceWorker.controller) {
-          showPwaStatus('离线资源已有新版本，请在方便时关闭并重新打开应用。');
-        }
-      });
-    });
-  } catch {
-    showPwaStatus('离线功能暂未启用，可稍后重试');
-  }
+  registerOffline({ serviceWorker: navigator.serviceWorker, onStatus: showPwaStatus });
 });
 
 window.addEventListener('pagehide', (event) => {
