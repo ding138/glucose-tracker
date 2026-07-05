@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#eaf8f3">
+  <title>血糖概况</title>
+  <link rel="stylesheet" href="./styles/app.css">
+</head>
+<body>
+  <main class="app-shell">
+    <header class="page-header">
+      <p class="eyebrow">每日记录</p>
+      <h1>概况</h1>
+      <p>左右滑动查看各时段，轻点格子即可记录。</p>
+    </header>
+
+    <section class="grid-panel" aria-labelledby="grid-heading">
+      <div class="section-heading">
+        <div><h2 id="grid-heading">近 30 天</h2><p>单位 mmol/L</p></div>
+        <span class="high-legend"><i></i>偏高</span>
+      </div>
+      <div id="grid" aria-busy="true"><p class="loading">正在加载记录…</p></div>
+    </section>
+  </main>
+
+  <dialog id="glucose-dialog" aria-labelledby="glucose-title">
+    <form id="glucose-form">
+      <div class="dialog-heading">
+        <div><p class="eyebrow">血糖记录</p><h2 id="glucose-title">新增记录</h2></div>
+        <button class="icon-button" type="button" data-close="glucose-dialog" aria-label="取消">×</button>
+      </div>
+      <input name="date" type="hidden">
+      <input name="slot" type="hidden">
+      <input name="id" type="hidden">
+      <label>血糖值 <span>mmol/L</span>
+        <input type="number" name="value" step="0.1" min="0.1" max="50" inputmode="decimal" required autofocus>
+      </label>
+      <label>测量时间
+        <input type="datetime-local" name="measuredAt" required>
+      </label>
+      <label>备注 <span>选填</span>
+        <textarea name="note" rows="3" maxlength="200" placeholder="例如：饭后散步 20 分钟"></textarea>
+      </label>
+      <p class="form-error" id="glucose-error" role="alert"></p>
+      <div class="form-actions">
+        <button class="secondary-button" type="button" data-close="glucose-dialog">取消</button>
+        <button class="primary-button" type="submit">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="detail-sheet" class="sheet" aria-label="血糖详情">
+    <div class="sheet-handle"></div>
+    <div id="detail-content"></div>
+    <button class="secondary-button full-button" type="button" data-close="detail-sheet">关闭</button>
+  </dialog>
+
+  <dialog id="meal-dialog" aria-labelledby="meal-title">
+    <h2 id="meal-title">餐食记录</h2>
+    <p>此功能暂不可用。</p>
+    <button type="button" data-close="meal-dialog">知道了</button>
+  </dialog>
+
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <h2 id="settings-title">范围设置</h2>
+    <p>此功能暂不可用。</p>
+    <button type="button" data-close="settings-dialog">知道了</button>
+  </dialog>
+
+  <p class="sr-only" id="announcer" aria-live="polite"></p>
+  <nav class="bottom-nav" aria-label="主要导航">
+    <button type="button" disabled><span aria-hidden="true">↗</span>趋势</button>
+    <button class="is-active" type="button" aria-current="page"><span aria-hidden="true">▦</span>记录</button>
+    <button type="button" disabled><span aria-hidden="true">◒</span>统计</button>
+  </nav>
+
+  <script type="module" src="./src/app.mjs"></script>
+</body>
+</html>
