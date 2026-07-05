@@ -1,22 +1,22 @@
 export const SLOTS = Object.freeze([
-  ['fasting', '空腹'],
-  ['breakfast_before', '早餐前'],
-  ['breakfast_after', '早餐后'],
-  ['lunch_before', '午餐前'],
-  ['lunch_after', '午餐后'],
-  ['dinner_before', '晚餐前'],
-  ['dinner_after', '晚餐后'],
-  ['bedtime', '睡前'],
+  Object.freeze(['fasting', '空腹']),
+  Object.freeze(['breakfast_before', '早餐前']),
+  Object.freeze(['breakfast_after', '早餐后']),
+  Object.freeze(['lunch_before', '午餐前']),
+  Object.freeze(['lunch_after', '午餐后']),
+  Object.freeze(['dinner_before', '晚餐前']),
+  Object.freeze(['dinner_after', '晚餐后']),
+  Object.freeze(['bedtime', '睡前']),
 ]);
 
 export const MEALS = Object.freeze([
-  ['breakfast', '早餐'],
-  ['lunch', '午餐'],
-  ['dinner', '晚餐'],
+  Object.freeze(['breakfast', '早餐']),
+  Object.freeze(['lunch', '午餐']),
+  Object.freeze(['dinner', '晚餐']),
 ]);
 
-export const SLOT_IDS = new Set(SLOTS.map(([id]) => id));
-export const MEAL_IDS = new Set(MEALS.map(([id]) => id));
+export const SLOT_IDS = Object.freeze(Object.fromEntries(SLOTS.map(([id]) => [id, true])));
+export const MEAL_IDS = Object.freeze(Object.fromEntries(MEALS.map(([id]) => [id, true])));
 
 export const AFTER_TO_MEAL = Object.freeze({
   breakfast_after: 'breakfast',
@@ -31,8 +31,8 @@ export const BEFORE_FOR_AFTER = Object.freeze({
 });
 
 export const DEFAULT_RANGES = Object.freeze({
-  fasting: { min: 5, max: 6.5 },
-  breakfast_after: { min: 7, max: 9 },
-  lunch_after: { min: 7, max: 9 },
-  dinner_after: { min: 7, max: 9 },
+  fasting: Object.freeze({ min: 5, max: 6.5 }),
+  breakfast_after: Object.freeze({ min: 7, max: 9 }),
+  lunch_after: Object.freeze({ min: 7, max: 9 }),
+  dinner_after: Object.freeze({ min: 7, max: 9 }),
 });
