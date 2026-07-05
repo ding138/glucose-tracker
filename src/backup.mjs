@@ -1,4 +1,5 @@
 import { MEAL_IDS, SLOTS, SLOT_IDS } from './constants.mjs';
+import { isValidLocalDateTime } from './records.mjs';
 
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 export const MAX_BACKUP_BYTES = 50 * 1024 * 1024;
@@ -6,7 +7,6 @@ export const MAX_BACKUP_BYTES = 50 * 1024 * 1024;
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const UNSAFE_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-const LOCAL_DATETIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?$/;
 const ISO_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 const MAX_TREE_DEPTH = 64;
 const MAX_TREE_NODES = 100_000;
@@ -42,21 +42,6 @@ function realDate(value) {
   if (typeof value !== 'string' || !DATE_PATTERN.test(value)) return false;
   const date = new Date(`${value}T00:00:00.000Z`);
   return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === value;
-}
-
-function realLocalDateTime(value) {
-  if (typeof value !== 'string') return false;
-  const match = value.match(LOCAL_DATETIME_PATTERN);
-  if (!match) return false;
-  const [, year, month, day, hour, minute, second = '0'] = match;
-  const parts = [year, month, day, hour, minute, second].map(Number);
-  const date = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2], parts[3], parts[4], parts[5]));
-  return date.getUTCFullYear() === parts[0]
-    && date.getUTCMonth() === parts[1] - 1
-    && date.getUTCDate() === parts[2]
-    && date.getUTCHours() === parts[3]
-    && date.getUTCMinutes() === parts[4]
-    && date.getUTCSeconds() === parts[5];
 }
 
 function isoTimestamp(value) {
@@ -104,7 +89,7 @@ function validateGlucose(record) {
   if (typeof record.slot !== 'string' || SLOT_IDS[record.slot] !== true) fail('血糖时段不正确');
   if (typeof record.value !== 'number' || !Number.isFinite(record.value)
     || record.value <= 0 || record.value > 50) fail('血糖值不正确');
-  if (!realLocalDateTime(record.measuredAt) || !record.measuredAt.startsWith(`${record.date}T`)) {
+  if (!isValidLocalDateTime(record.measuredAt, record.date)) {
     fail('测量时间必须与记录日期一致');
   }
   requiredString(record, 'note', { empty: true, max: 200 });
@@ -149,7 +134,7 @@ function validateMeal(record) {
   validateIdentity(record);
   if (!realDate(record.date)) fail('用餐日期不正确');
   if (typeof record.meal !== 'string' || MEAL_IDS[record.meal] !== true) fail('餐次不正确');
-  if (!realLocalDateTime(record.eatenAt) || !record.eatenAt.startsWith(`${record.date}T`)) {
+  if (!isValidLocalDateTime(record.eatenAt, record.date)) {
     fail('用餐时间必须与记录日期一致');
   }
   requiredString(record, 'foods', { max: 500 });
@@ -240,6 +225,10 @@ export function parseBackup(text) {
   } catch {
     throw new Error('备份不是有效 JSON');
   }
+  return validateBackup(data);
+}
+
+export function validateBackup(data) {
   checkSafeTree(data);
   if (!isPlainObject(data)) fail('根内容必须是对象');
   exactFields(data, ['version', 'exportedAt', 'glucose', 'meals', 'settings']);

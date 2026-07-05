@@ -1,4 +1,4 @@
-import { MAX_BACKUP_BYTES, createBackup } from './backup.mjs';
+import { MAX_BACKUP_BYTES, createBackup, validateBackup } from './backup.mjs';
 
 export class PersistenceBusyError extends Error {
   constructor() {
@@ -54,6 +54,7 @@ export async function buildBackupText(data, {
     backup.meals[index].photo = dataUrl;
   }
 
+  validateBackup(backup);
   const text = JSON.stringify(backup);
   if (byteSize(text) > maxBytes) throw new Error('完整备份过大，不能超过 50MB');
   return text;
