@@ -47,28 +47,29 @@ function localDateTimeValue(value) {
   if (!match) return null;
   const [, year, month, day, hour, minute, second = '0'] = match;
   const parts = [year, month, day, hour, minute, second].map(Number);
-  const date = new Date(parts[0], parts[1] - 1, parts[2], parts[3], parts[4], parts[5]);
-  if (date.getFullYear() !== parts[0]
-    || date.getMonth() !== parts[1] - 1
-    || date.getDate() !== parts[2]
-    || date.getHours() !== parts[3]
-    || date.getMinutes() !== parts[4]
-    || date.getSeconds() !== parts[5]) return null;
-  return date;
+  const timestamp = Date.UTC(parts[0], parts[1] - 1, parts[2], parts[3], parts[4], parts[5]);
+  const date = new Date(timestamp);
+  if (date.getUTCFullYear() !== parts[0]
+    || date.getUTCMonth() !== parts[1] - 1
+    || date.getUTCDate() !== parts[2]
+    || date.getUTCHours() !== parts[3]
+    || date.getUTCMinutes() !== parts[4]
+    || date.getUTCSeconds() !== parts[5]) return null;
+  return { timestamp, hour: parts[3], minute: parts[4] };
 }
 
 export function minutesBetween(eatenAt, measuredAt) {
   const start = localDateTimeValue(eatenAt);
   const end = localDateTimeValue(measuredAt);
   if (!start || !end) return null;
-  const minutes = Math.round((end.getTime() - start.getTime()) / 60_000);
+  const minutes = Math.round((end.timestamp - start.timestamp) / 60_000);
   return minutes >= 0 && minutes <= 24 * 60 ? minutes : null;
 }
 
 function timeLabel(value) {
   const date = localDateTimeValue(value);
   if (!date) return '未填写';
-  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  return `${String(date.hour).padStart(2, '0')}:${String(date.minute).padStart(2, '0')}`;
 }
 
 function durationLabel(minutes) {
@@ -193,7 +194,7 @@ export function renderInsight(insight, options = {}) {
     ? `<img class="insight-meal-photo" src="${escapeHtml(options.photoUrl)}" alt="${escapeHtml(`${activeMealLabel}用餐照片`)}">`
     : '';
   const mealBody = meal
-    ? `${photo}<div class="insight-meal-copy"><p class="insight-foods">${escapeHtml(meal.foods)}</p>${interval ? `<p class="insight-interval">距用餐 ${escapeHtml(interval)}</p>` : ''}</div>`
+    ? `${photo}<div class="insight-meal-copy"><p class="insight-foods">${escapeHtml(meal.foods)}</p>${interval ? `<p class="insight-interval">距用餐 ${escapeHtml(interval)} <small>按录入时间计算</small></p>` : ''}</div>`
     : '<p class="insight-empty">尚未记录这餐吃了什么</p>';
   const mealAction = meal ? `编辑${activeMealLabel}` : `记录${activeMealLabel}`;
   const deltaValue = Number(delta);
@@ -206,9 +207,9 @@ export function renderInsight(insight, options = {}) {
     : `近期同一时段平均 ${fixed(historyAverage, 2)}`;
   const associationCards = associations.length
     ? associations.map((association) => `<li class="insight-comparison-card">
-        <div><strong>${escapeHtml(association.food)}</strong><span>${escapeHtml(association.count)} 次</span></div>
-        <p>有这项 ${escapeHtml(fixed(association.withAverage, 2))} mmol/L</p>
-        <p>没有这项 ${association.withoutAverage === null ? '暂无对照' : `${escapeHtml(fixed(association.withoutAverage, 2))} mmol/L`}</p>
+        <div><strong>${escapeHtml(association.food)}</strong></div>
+        <p>包含时平均 ${escapeHtml(fixed(association.withAverage, 2))} mmol/L（n=${escapeHtml(association.count)}）</p>
+        <p>${association.withoutAverage === null ? '不包含时：暂无对照' : `不包含时平均 ${escapeHtml(fixed(association.withoutAverage, 2))} mmol/L（n=${escapeHtml(association.withoutCount)}）`}</p>
       </li>`).join('')
     : '<li class="insight-empty">记录更多餐食后再比较</li>';
 

@@ -168,6 +168,7 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .insight-meal-photo { display: block; width: calc(100% + 30px); height: 168px; margin: -4px -15px 13px; object-fit: cover; }
 .insight-foods { margin-bottom: 6px; color: #254f45; line-height: 1.5; overflow-wrap: anywhere; }
 .insight-interval { margin-bottom: 10px; color: #638078; font-size: .8rem; }
+.insight-interval small { display: block; margin-top: 3px; color: #82978f; font-size: .7rem; }
 .insight-meal-action { width: 100%; margin-top: 8px; border: 0; border-radius: 13px; font-weight: 700; }
 .insight-history-card { margin-bottom: 14px; padding: 13px 15px; color: #315f54; }
 .insight-history-card p { margin: 0; font-size: .86rem; font-weight: 650; }

@@ -95,6 +95,7 @@ export function buildMealInsight(date, afterSlot, readings, meals) {
         count: stats.count,
         withAverage: average(stats.sum, stats.count),
         withoutAverage: average(mealSum - stats.sum, withoutCount),
+        withoutCount,
       };
     })
     .sort((left, right) => (
