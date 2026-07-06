@@ -24,7 +24,7 @@ const ASSETS = [
   './src/backup.mjs',
   './src/data-ops.mjs'
 ];
-const STATIC_URLS = new Set(ASSETS.map((asset) => new URL(asset, self.registration.scope).href));
+const ASSET_URLS = new Set(ASSETS.map((asset) => new URL(asset, self.registration.scope).href));
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)));
@@ -40,35 +40,11 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-async function updateCachedResponse(cache, request) {
-  try {
-    const response = await fetch(request);
-    if (response.ok) {
-      await cache.put(request, response.clone());
-    }
-  } catch {
-    // The cached response remains available when the device is offline.
-  }
-}
-
-async function cachedStaticFirst(event) {
-  const { request } = event;
+async function cachedAsset(request) {
   const cache = await caches.open(CACHE_NAME);
   const cached = await cache.match(request);
-  if (cached) {
-    event.waitUntil(updateCachedResponse(cache, request));
-    return cached;
-  }
-
-  const response = await fetch(request);
-  if (response.ok) {
-    try {
-      await cache.put(request, response.clone());
-    } catch {
-      // Storage quota errors must not hide a successful network response.
-    }
-  }
-  return response;
+  if (cached) return cached;
+  return fetch(request);
 }
 
 async function networkNavigation(request) {
@@ -89,5 +65,5 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(networkNavigation(request));
     return;
   }
-  if (STATIC_URLS.has(request.url)) event.respondWith(cachedStaticFirst(event));
+  if (ASSET_URLS.has(request.url)) event.respondWith(cachedAsset(request));
 });
