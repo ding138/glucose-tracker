@@ -1,6 +1,6 @@
 export const OFFLINE_STATUS = Object.freeze({
   ready: '离线功能已就绪',
-  update: '离线资源已有新版本，请在方便时刷新页面更新。',
+  update: '新版本已准备好，请关闭所有应用窗口或标签后重新打开。',
   failed: '离线功能暂未启用，可稍后重试',
 });
 
