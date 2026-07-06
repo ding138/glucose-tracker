@@ -31,6 +31,22 @@ export function slotLabel(slot) {
   return SLOTS.find(([id]) => id === slot)?.[1] ?? slot;
 }
 
+const GRID_SLOT_LABELS = Object.freeze({
+  fasting: '空腹',
+  breakfast_before: '早前',
+  breakfast_after: '早后',
+  lunch_before: '午前',
+  lunch_after: '午后',
+  dinner_before: '晚前',
+  dinner_after: '晚后',
+  bedtime: '睡前',
+});
+
+function compactGridDate(value) {
+  const match = String(value).match(/^\d{4}-(\d{2})-(\d{2})$/);
+  return match ? `${Number(match[1])}/${match[2]}` : value;
+}
+
 export function mealLabel(meal) {
   return MEALS.find(([id]) => id === meal)?.[1] ?? meal;
 }
@@ -231,7 +247,9 @@ export function renderGrid(dates, readings, ranges = {}) {
   ]));
   const activeRanges = mergeRanges(ranges);
 
-  const header = SLOTS.map(([, label]) => `<th scope="col">${escapeHtml(label)}</th>`).join('');
+  const header = SLOTS.map(([slot]) => (
+    `<th scope="col">${escapeHtml(GRID_SLOT_LABELS[slot])}</th>`
+  )).join('');
   const rows = dates.map((date) => {
     const cells = SLOTS.map(([slot, label]) => {
       const reading = readingsByCell.get(`${date}:${slot}`);
@@ -246,7 +264,7 @@ export function renderGrid(dates, readings, ranges = {}) {
       const state = isHigh ? ' 偏高' : '';
       return `<td><button class="${className}" type="button" data-date="${escapeHtml(date)}" data-slot="${escapeHtml(slot)}" data-id="${escapeHtml(reading?.id ?? '')}" aria-label="${escapeHtml(`${date} ${label}${reading ? ` ${numericValue.toFixed(1)}${state}` : ' 未记录'}`)}">${value}</button></td>`;
     }).join('');
-    return `<tr><th class="date-column" scope="row">${escapeHtml(date)}</th>${cells}</tr>`;
+    return `<tr><th class="date-column" scope="row">${escapeHtml(compactGridDate(date))}</th>${cells}</tr>`;
   }).join('');
 
   return `<div class="grid-scroll" tabindex="0" aria-label="近 30 天血糖记录表"><table><thead><tr><th class="date-column" scope="col">日期</th>${header}</tr></thead><tbody>${rows}</tbody></table></div>`;
