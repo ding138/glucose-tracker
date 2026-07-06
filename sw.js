@@ -1,4 +1,4 @@
-const ASSET_REVISION = '3384e50f483d21368ecf1ee0acabefbfff49c93e52517b90560710e9c2d02f05';
+const ASSET_REVISION = '43896f94ae007f1bca20010b17e81bee2cc9a0706cbcc58a47ecabe569212413';
 const SCOPE_KEY = encodeURIComponent(new URL(self.registration.scope).pathname);
 const CACHE_PREFIX = `glucose-tracker-${SCOPE_KEY}-`;
 const CACHE_NAME = `${CACHE_PREFIX}${ASSET_REVISION}`;
@@ -48,14 +48,10 @@ async function cachedAsset(request) {
 }
 
 async function networkNavigation(request) {
-  try {
-    return await fetch(request);
-  } catch (error) {
-    const cache = await caches.open(CACHE_NAME);
-    const shell = await cache.match('./index.html') ?? await cache.match('./');
-    if (shell) return shell;
-    throw error;
-  }
+  const cache = await caches.open(CACHE_NAME);
+  const shell = await cache.match('./index.html') ?? await cache.match('./');
+  if (shell) return shell;
+  return fetch(request);
 }
 
 self.addEventListener('fetch', (event) => {

@@ -14,6 +14,7 @@ import {
 import { buildMealInsight } from './insights.mjs';
 import {
   createMealMutationGate,
+  photoProcessingFailureMessage,
   resolveMealEdit,
   saveMealWithPhotoFallback,
   shouldReleasePageResources,
@@ -498,7 +499,7 @@ mealForm.addEventListener('submit', async (event) => {
           try {
             input.photo = await compressPhoto(photo, { maxEdge: 2048 });
           } catch {
-            photoWarning = '照片处理失败（最大 20MB，最长边 2048 像素）';
+            photoWarning = photoProcessingFailureMessage(existingPhoto);
           }
         }
 
@@ -530,9 +531,7 @@ mealForm.addEventListener('submit', async (event) => {
       : photoFallback === 'omitted'
         ? '存储空间不足，文字已保存，照片未保存'
         : '';
-    const saveWarning = quotaWarning || (photoWarning
-      ? `${photoWarning}，文字记录已保存，原照片保持不变。`
-      : '');
+    const saveWarning = quotaWarning || photoWarning;
     announce(saveWarning || mutationFeedback('save', 'success'));
 
     try {

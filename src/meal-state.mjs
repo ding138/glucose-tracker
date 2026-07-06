@@ -58,6 +58,12 @@ export function isQuotaExceededError(error) {
   return false;
 }
 
+export function photoProcessingFailureMessage(existingPhoto) {
+  return existingPhoto
+    ? '照片处理失败，文字仍可保存，原照片保持不变'
+    : '照片处理失败，文字仍可保存，照片未保存';
+}
+
 export async function saveMealWithPhotoFallback(meal, {
   existingPhoto = null,
   save,
