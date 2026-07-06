@@ -1,4 +1,10 @@
-import { AFTER_TO_MEAL, BEFORE_FOR_AFTER } from './constants.mjs';
+import {
+  AFTER_TO_MEAL,
+  BEFORE_FOR_AFTER,
+  MEAL_HISTORY_LIMIT,
+} from './constants.mjs';
+
+export { MEAL_HISTORY_LIMIT };
 
 function round(value) {
   const sign = value < 0 ? -1 : 1;
@@ -59,21 +65,27 @@ export function buildMealInsight(date, afterSlot, readings, meals) {
   const mealType = AFTER_TO_MEAL[afterSlot];
   const meal = mealIndex.get(`${date}:${mealType}`) ?? null;
   const beforeReading = readingIndex.get(`${date}:${BEFORE_FOR_AFTER[afterSlot]}`);
-  let historySum = 0;
-  let historyCount = 0;
+  const history = [...readingIndex.values()]
+    .filter((item) => item.slot === afterSlot && item.date < date)
+    .sort((left, right) => right.date.localeCompare(left.date))
+    .slice(0, MEAL_HISTORY_LIMIT)
+    .map((item) => ({
+      date: item.date,
+      value: item.value,
+      meal: mealIndex.get(`${item.date}:${mealType}`) ?? null,
+    }));
+  const historyCount = history.length;
+  const historySum = history.reduce((sum, item) => sum + item.value, 0);
   let mealSum = 0;
   let mealCount = 0;
   const foodStats = new Map();
 
-  for (const item of readingIndex.values()) {
-    if (item.slot !== afterSlot) continue;
-
-    if (item.date !== date) {
-      historySum += item.value;
-      historyCount += 1;
-    }
-
-    const matchingMeal = mealIndex.get(`${item.date}:${mealType}`);
+  const associationRecords = [
+    { value: reading.value, meal },
+    ...history,
+  ];
+  for (const item of associationRecords) {
+    const matchingMeal = item.meal;
     if (!matchingMeal) continue;
 
     mealSum += item.value;
@@ -107,7 +119,9 @@ export function buildMealInsight(date, afterSlot, readings, meals) {
     reading,
     meal,
     delta: beforeReading ? round(reading.value - beforeReading.value) : null,
+    history,
     historyAverage: average(historySum, historyCount),
+    historyCount,
     associations,
   };
 }

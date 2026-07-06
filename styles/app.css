@@ -212,6 +212,9 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .insight-meal-action { width: 100%; margin-top: 8px; border: 0; border-radius: 13px; font-weight: 700; }
 .insight-history-card { margin-bottom: 14px; padding: 13px 15px; color: #315f54; }
 .insight-history-card p { margin: 0; font-size: .86rem; font-weight: 650; }
+.insight-history-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.insight-history-item { display: grid; grid-template-columns: 1fr auto; gap: 3px 12px; padding-top: 8px; border-top: 1px solid #e3efeb; font-size: .8rem; }
+.insight-history-foods { grid-column: 1 / -1; color: #68837c; }
 .insight-associations { margin-bottom: 18px; }
 .insight-associations ul { display: grid; gap: 9px; margin: 0; padding: 0; list-style: none; }
 .insight-comparison-card { padding: 13px 14px; }

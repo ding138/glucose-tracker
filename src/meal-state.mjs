@@ -45,6 +45,55 @@ export function createMealMutationGate() {
   });
 }
 
+export function isQuotaExceededError(error) {
+  const seen = new Set();
+  let current = error;
+
+  while ((typeof current === 'object' && current !== null) || typeof current === 'function') {
+    if (seen.has(current)) return false;
+    seen.add(current);
+    if (current.name === 'QuotaExceededError') return true;
+    current = current.cause;
+  }
+  return false;
+}
+
+export async function saveMealWithPhotoFallback(meal, {
+  existingPhoto = null,
+  save,
+  isCurrent = () => true,
+} = {}) {
+  if (!isCurrent()) return null;
+
+  try {
+    return { storedMeal: await save(meal), photoFallback: null };
+  } catch (error) {
+    if (!isQuotaExceededError(error) || !meal.photo) throw error;
+    if (!isCurrent()) return null;
+  }
+
+  const fallbackAttempts = [];
+  if (existingPhoto && meal.photo !== existingPhoto) {
+    fallbackAttempts.push({ meal: { ...meal, photo: existingPhoto }, photoFallback: 'kept-existing' });
+  }
+  fallbackAttempts.push({ meal: { ...meal, photo: null }, photoFallback: 'omitted' });
+
+  for (const attempt of fallbackAttempts) {
+    if (!isCurrent()) return null;
+    try {
+      return {
+        storedMeal: await save(attempt.meal),
+        photoFallback: attempt.photoFallback,
+      };
+    } catch (error) {
+      if (!isQuotaExceededError(error)) throw error;
+      if (!isCurrent()) return null;
+      if (attempt.photoFallback === 'omitted') throw error;
+    }
+  }
+  return null;
+}
+
 export function shouldReleasePageResources(event) {
   return event?.persisted !== true;
 }

@@ -1,6 +1,7 @@
 import {
   AFTER_TO_MEAL,
   DEFAULT_RANGES,
+  MEAL_HISTORY_LIMIT,
   MEALS,
   SLOTS,
 } from './constants.mjs';
@@ -268,7 +269,14 @@ export function renderFilledCellDetail(reading) {
 }
 
 export function renderInsight(insight, options = {}) {
-  const { reading, meal, delta, historyAverage, associations = [] } = insight;
+  const {
+    reading,
+    meal,
+    delta,
+    history: insightHistory = [],
+    historyAverage,
+    associations = [],
+  } = insight;
   const activeSlotLabel = options.slotLabel ?? slotLabel(reading.slot);
   const mealType = meal?.meal ?? AFTER_TO_MEAL[reading.slot];
   const activeMealLabel = mealLabel(mealType);
@@ -293,9 +301,25 @@ export function renderInsight(insight, options = {}) {
   const comparison = delta !== null && Number.isFinite(deltaValue) && Number.isFinite(beforeValue)
     ? `<div class="insight-change-values"><span>${escapeHtml(fixed(beforeValue, 1))}</span><span aria-hidden="true">→</span><span>${escapeHtml(value)}</span><strong>变化 ${escapeHtml(`${deltaValue >= 0 ? '+' : ''}${fixed(deltaValue, 1)}`)}</strong></div>`
     : '<p class="insight-empty">未记录餐前值</p>';
-  const history = historyAverage === null || !Number.isFinite(Number(historyAverage))
-    ? '近期同一时段样本不足'
-    : `近期同一时段平均 ${fixed(historyAverage, 2)}`;
+  const history = Array.isArray(insightHistory)
+    ? insightHistory.slice(0, MEAL_HISTORY_LIMIT)
+    : [];
+  const historySummary = history.length > 0 && Number.isFinite(Number(historyAverage))
+    ? `<p class="insight-history-summary">此前同一时段平均 ${escapeHtml(fixed(historyAverage, 2))} mmol/L（n=${escapeHtml(history.length)}）</p>`
+    : '';
+  const historyList = history.length > 0
+    ? `<ul class="insight-history-list" aria-label="此前同一时段最近历史">${history.map((item) => {
+        const historyValue = fixed(item.value, 1);
+        const foods = typeof item.meal?.foods === 'string' && item.meal.foods.trim()
+          ? item.meal.foods
+          : '未记录餐食';
+        return `<li class="insight-history-item">
+          <time datetime="${escapeHtml(item.date)}">${escapeHtml(item.date)}</time>
+          <span aria-label="${escapeHtml(`餐后值 ${historyValue} mmol/L`)}">${escapeHtml(historyValue)} mmol/L</span>
+          <span class="insight-history-foods">${escapeHtml(foods)}</span>
+        </li>`;
+      }).join('')}</ul>`
+    : '<p class="insight-empty">此前没有同一时段记录</p>';
   const associationCards = associations.length
     ? associations.map((association) => `<li class="insight-comparison-card">
         <div><strong>${escapeHtml(association.food)}</strong></div>
@@ -324,8 +348,10 @@ export function renderInsight(insight, options = {}) {
         ${mealBody}
         <button class="secondary-button insight-meal-action" type="button" data-action="edit-meal" data-id="${escapeHtml(meal?.id ?? '')}" data-date="${escapeHtml(reading.date)}" data-meal="${escapeHtml(mealType)}">${escapeHtml(mealAction)}</button>
       </section>
-      <section class="insight-history-card">
-        <p>${escapeHtml(history)}</p>
+      <section class="insight-history-card" aria-labelledby="insight-history-title">
+        <div class="insight-section-heading"><h3 id="insight-history-title">最近历史</h3></div>
+        ${historySummary}
+        ${historyList}
       </section>
       <section class="insight-associations" aria-labelledby="association-title">
         <div class="insight-section-heading"><h3 id="association-title">可能相关</h3></div>

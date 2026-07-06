@@ -1,4 +1,4 @@
-const ASSET_REVISION = 'b907d9c8a2fc35ca54796eebc50b5b6d1a5349d6fe0f70663aa8f95824f83bdd';
+const ASSET_REVISION = '3384e50f483d21368ecf1ee0acabefbfff49c93e52517b90560710e9c2d02f05';
 const SCOPE_KEY = encodeURIComponent(new URL(self.registration.scope).pathname);
 const CACHE_PREFIX = `glucose-tracker-${SCOPE_KEY}-`;
 const CACHE_NAME = `${CACHE_PREFIX}${ASSET_REVISION}`;

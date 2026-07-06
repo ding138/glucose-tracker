@@ -15,6 +15,7 @@ import { buildMealInsight } from './insights.mjs';
 import {
   createMealMutationGate,
   resolveMealEdit,
+  saveMealWithPhotoFallback,
   shouldReleasePageResources,
 } from './meal-state.mjs';
 import { normalizeGlucose, normalizeMeal } from './records.mjs';
@@ -475,6 +476,7 @@ mealForm.addEventListener('submit', async (event) => {
   }
   setMealFormDisabled(true);
   let photoWarning = '';
+  let photoFallback = null;
   let storedMeal;
 
   try {
@@ -482,7 +484,8 @@ mealForm.addEventListener('submit', async (event) => {
       '保存用餐',
       async () => {
         const existing = resolution.source ?? resolution.target;
-        input.photo = existing?.photo ?? null;
+        const existingPhoto = existing?.photo ?? null;
+        input.photo = existingPhoto;
         if (existing) {
           input.id = existing.id;
           input.createdAt = existing.createdAt;
@@ -502,18 +505,35 @@ mealForm.addEventListener('submit', async (event) => {
         if (!mealMutationGate.isCurrent(mutation)) return null;
         const normalized = normalizeMeal(input);
         if (!mealMutationGate.isCurrent(mutation)) return null;
-        return putRecord(
-          database,
-          'meals',
-          normalized,
-          'dateMeal',
-          [normalized.date, normalized.meal],
-        );
+        const fallbackResult = await saveMealWithPhotoFallback(normalized, {
+          existingPhoto: existingPhoto,
+          isCurrent: () => mealMutationGate.isCurrent(mutation),
+          save: (candidate) => {
+            return putRecord(
+              database,
+              'meals',
+              candidate,
+              'dateMeal',
+              [candidate.date, candidate.meal],
+            );
+          },
+        });
+        if (!fallbackResult) return null;
+        photoFallback = fallbackResult.photoFallback;
+        return fallbackResult.storedMeal;
       }
     );
     if (!storedMeal) return;
     if (!mealMutationGate.isCurrent(mutation)) return;
-    announce(photoWarning || mutationFeedback('save', 'success'));
+    const quotaWarning = photoFallback === 'kept-existing'
+      ? '存储空间不足，文字已保存，照片未更新'
+      : photoFallback === 'omitted'
+        ? '存储空间不足，文字已保存，照片未保存'
+        : '';
+    const saveWarning = quotaWarning || (photoWarning
+      ? `${photoWarning}，文字记录已保存，原照片保持不变。`
+      : '');
+    announce(saveWarning || mutationFeedback('save', 'success'));
 
     try {
       await loadRecords();
@@ -524,13 +544,13 @@ mealForm.addEventListener('submit', async (event) => {
     }
 
     if (!mealMutationGate.isCurrent(mutation)) return;
-    if (photoWarning) {
+    if (saveWarning) {
       mealForm.elements.id.value = storedMeal.id;
       mealForm.elements.photo.value = '';
       mealDeleteButton.hidden = false;
       mealTitle.textContent = '编辑用餐';
       showMealPreview(storedMeal.photo, storedMeal.meal);
-      mealPhotoStatus.textContent = `${photoWarning}，文字记录已保存，原照片保持不变。`;
+      mealPhotoStatus.textContent = saveWarning;
       return;
     }
     mealDialog.close();

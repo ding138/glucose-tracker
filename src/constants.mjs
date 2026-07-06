@@ -15,6 +15,8 @@ export const MEALS = Object.freeze([
   Object.freeze(['dinner', '晚餐']),
 ]);
 
+export const MEAL_HISTORY_LIMIT = 10;
+
 export const SLOT_IDS = Object.freeze(Object.fromEntries(SLOTS.map(([id]) => [id, true])));
 export const MEAL_IDS = Object.freeze(Object.fromEntries(MEALS.map(([id]) => [id, true])));
 
